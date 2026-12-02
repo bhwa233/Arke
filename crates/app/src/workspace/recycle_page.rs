@@ -15,7 +15,7 @@ use crate::settings::SettingsStore;
 use crate::theme;
 
 pub(super) struct RecyclePage {
-    view: Entity<RecycleBin>,
+    pub(super) view: Entity<RecycleBin>,
     /// Tab that owns the page.
     pub(super) owner: super::pages::Owner,
     /// "Open folders in Arke" showed it after ending File Explorer's launcher (#285), with the

@@ -16,7 +16,7 @@ use crate::settings::SettingsStore;
 use crate::theme;
 
 pub(super) struct HomeView {
-    view: Entity<HomePage>,
+    pub(super) view: Entity<HomePage>,
     /// Tab that owns the page.
     pub(super) owner: super::pages::Owner,
     _events: Subscription,

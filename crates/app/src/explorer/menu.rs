@@ -115,6 +115,7 @@ pub(crate) enum MenuCommand {
     DropCancel,
     Open,
     OpenInNewTab,
+    OpenBeside,
     ExtractToFolder,
     ExtractHere,
     Cut,
@@ -247,6 +248,7 @@ const fn glyph_for(command: MenuCommand) -> Option<Icon> {
     Some(match command {
         C::Open => Icon::Open,
         C::OpenInNewTab => Icon::TabOpen,
+        C::OpenBeside => Icon::Split,
         C::OpenInNewWindow | C::DropShortcut => Icon::External,
         C::Cut | C::DropMove | C::MoveToPeer => Icon::Cut,
         C::Copy | C::CopyAddress | C::DropCopy | C::CopyToPeer => Icon::Copy,
@@ -2107,6 +2109,17 @@ impl Explorer {
                 Some("Ctrl+Enter"),
                 C::OpenInNewTab,
             ));
+            if self.pane.group_count > 1 || !self.pane.split || !self.keeps_folder() {
+                entries.push(item(
+                    if self.pane.split && self.pane.group_count == 1 {
+                        t!("menu.open_in_other_pane")
+                    } else {
+                        t!("menu.open_in_split")
+                    },
+                    None,
+                    C::OpenBeside,
+                ));
+            }
             entries.push(MenuEntry::Separator);
             if new_in {
                 entries.push(Self::new_submenu(vec![
@@ -2227,6 +2240,10 @@ impl Explorer {
                 Some("Alt+M"),
                 C::MoveToPeer,
             ));
+        } else if self.pane.group_count > 2 {
+            entries.push(MenuEntry::Separator);
+            entries.push(item(t!("groups.copy_to"), Some("Alt+C"), C::CopyToPeer));
+            entries.push(item(t!("groups.move_to"), Some("Alt+M"), C::MoveToPeer));
         }
         entries.push(MenuEntry::Separator);
         if single && *is_dir {
@@ -2710,6 +2727,11 @@ impl Explorer {
                     });
                 }
             }
+            C::OpenBeside => {
+                if let [(path, true)] = &targets[..] {
+                    cx.emit(ExplorerEvent::OpenBeside(path.clone()));
+                }
+            }
             C::ExtractToFolder | C::ExtractHere => {
                 // Several selected: each in turn, in the order of the selection (#407).
                 for (path, dir) in &targets {
@@ -2780,7 +2802,14 @@ impl Explorer {
             C::OpenTerminal => self.open_terminal(&targets),
             C::Compress => self.start_compress(&targets, cx),
             C::MoveToNewFolder => self.move_into_new_folder(cx),
-            C::CopyToPeer | C::MoveToPeer => self.transfer_to_peer(command == C::MoveToPeer, cx),
+            C::CopyToPeer | C::MoveToPeer => {
+                let is_move = command == C::MoveToPeer;
+                if self.pane.group_count > 2 {
+                    cx.emit(ExplorerEvent::TransferToGroup { is_move });
+                } else {
+                    self.transfer_to_peer(is_move, cx);
+                }
+            }
             C::OpenInNewWindow => {
                 if let Some((path, true)) = targets.first().cloned() {
                     crate::instance::open_new_window(Some(path));

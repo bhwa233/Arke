@@ -159,6 +159,37 @@ fn dragging_a_tab_out_of_the_window_opens_it_in_a_new_window(cx: &mut TestAppCon
     assert_eq!(firsts, [vec![p(r"C:\a")], vec![p(r"C:\c")]]);
 }
 
+#[gpui::test]
+fn the_tab_menu_can_copy_or_move_the_only_tab_to_a_new_window(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    fs.insert_many(r"C:\a", 1);
+    let (ws, cx) = setup_workspace(cx, fs, r"C:\a");
+    let source = workspaces(cx)[0];
+    let path = [Some(p(r"C:\a"))];
+
+    ws.update_in(cx, |ws, window, cx| {
+        ws.run_tab_menu_for_test(0, &t!("sidebar.copy_tab_to_new_window"), window, cx);
+    });
+    cx.run_until_parked();
+    let windows = workspaces(cx);
+    assert_eq!(windows.len(), 2);
+    assert_eq!(tabs_in(source, cx), path);
+    let copy = windows
+        .into_iter()
+        .find(|w| w.window_id() != source.window_id())
+        .unwrap();
+    assert_eq!(tabs_in(copy, cx), path);
+
+    ws.update_in(cx, |ws, window, cx| {
+        ws.run_tab_menu_for_test(0, &t!("sidebar.move_tab_to_new_window"), window, cx);
+    });
+    cx.run_until_parked();
+    let windows = workspaces(cx);
+    assert_eq!(windows.len(), 2);
+    assert!(windows.iter().all(|w| w.window_id() != source.window_id()));
+    assert!(windows.iter().all(|w| tabs_in(*w, cx) == path));
+}
+
 /// A tab drag whose release went to another program ends on the next move with no button down:
 /// the tab stays in its window, and no window is torn off.
 #[gpui::test]

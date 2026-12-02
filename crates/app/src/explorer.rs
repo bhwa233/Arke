@@ -475,6 +475,14 @@ pub(crate) enum ExplorerEvent {
         path: PathBuf,
         activate: bool,
     },
+    OpenBeside(PathBuf),
+    TransferToGroup {
+        is_move: bool,
+    },
+    GroupMenu(gpui::Point<Pixels>),
+    SplitGroup {
+        down: bool,
+    },
     /// A pinned tab was asked to go to another folder: it stays, and `path` opens in a new tab
     /// with `select` selected there.
     LockedNav {
@@ -488,6 +496,7 @@ pub(crate) enum ExplorerEvent {
         kind: ops::NewItem,
     },
     /// Split or unsplit the current tab.
+    #[cfg(test)]
     ToggleSplit,
     /// This pane was clicked (becomes the active side in dual pane).
     Activated,
@@ -566,6 +575,7 @@ pub(crate) enum ExplorerEvent {
 )]
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct PaneInfo {
+    pub(crate) group_count: usize,
     /// The tab is split into two panes.
     pub(crate) split: bool,
     /// This is the active side.
@@ -592,6 +602,7 @@ pub(crate) struct PaneInfo {
 impl Default for PaneInfo {
     fn default() -> Self {
         Self {
+            group_count: 1,
             split: false,
             active: true,
             peer: None,

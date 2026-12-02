@@ -33,6 +33,7 @@ use crate::splitter::{DragEnd, Splitter};
 use crate::theme::{self, UiFont as _};
 
 mod dialogs;
+pub(crate) mod groups;
 mod home_page;
 pub(crate) mod menuprefs;
 mod nav;
@@ -98,6 +99,8 @@ actions!(
         CompareFolders,
         /// Dual pane: select the items the comparison marked, in both panes.
         SelectDifferences,
+        FocusNextGroup,
+        FocusPreviousGroup,
         /// The saved workspaces panel.
         OpenWorkspaces,
         /// Collapses the sidebar to a column of icons, or expands it (Ctrl+B, #91).
@@ -112,6 +115,7 @@ const CLOSED_TABS_MAX: usize = 20;
 
 /// A closed tab: folder of each pane, its index, and which pane was active.
 struct ClosedTab {
+    group: groups::GroupId,
     paths: Vec<PathBuf>,
     at: usize,
     active_pane: usize,
@@ -160,6 +164,8 @@ pub(crate) fn bind_keys(cx: &mut App) {
         KeyBinding::new("ctrl-pageup", PrevTab, ctx),
         KeyBinding::new("ctrl-shift-s", ToggleSyncBrowsing, ctx),
         KeyBinding::new("ctrl-shift-d", CompareFolders, ctx),
+        KeyBinding::new("ctrl-alt-right", FocusNextGroup, ctx),
+        KeyBinding::new("ctrl-alt-left", FocusPreviousGroup, ctx),
         KeyBinding::new("ctrl-b", ToggleSidebar, ctx),
         KeyBinding::new("f6", sidebar_keys::FocusNextRegion, ctx),
         KeyBinding::new("shift-f6", sidebar_keys::FocusPrevRegion, ctx),
@@ -197,6 +203,7 @@ struct Pane {
 struct Tab {
     /// Stable identity across reorders.
     id: u64,
+    group: groups::GroupId,
     /// One pane normally, two in dual pane.
     panes: Vec<Pane>,
     active_pane: usize,
@@ -224,6 +231,7 @@ impl Tab {
     fn new(pane: Pane) -> Self {
         Self {
             id: tabdrag::next_tab_id(),
+            group: groups::FIRST_GROUP,
             panes: vec![pane],
             active_pane: 0,
             ratio: 0.5,
@@ -435,6 +443,7 @@ pub(crate) struct PaletteOverlay {
 pub(crate) struct Workspace {
     services: Services,
     tabs: Vec<Tab>,
+    groups: groups::Groups,
     pub(crate) active: usize,
     /// Recently closed tabs, newest last (Ctrl+Shift+T).
     closed: Vec<ClosedTab>,
@@ -682,11 +691,20 @@ impl Workspace {
                 return;
             }
             // The window may be closing; then there is no menu to close.
-            let _ = weak.update(cx, |this, cx| {
-                if this.menu.take().is_some() {
-                    cx.notify();
-                }
-            });
+            let handled = weak
+                .update(cx, |this, cx| {
+                    if this.step_transfer_menu(&event.keystroke.key, window, cx) {
+                        return true;
+                    }
+                    if this.menu.take().is_some() {
+                        cx.notify();
+                    }
+                    false
+                })
+                .unwrap_or(false);
+            if handled {
+                cx.stop_propagation();
+            }
         });
         // On window activation, recheck visible network folders once. No polling; watchers cover the rest.
         let activation = cx.observe_window_activation(window, |this: &mut Self, window, cx| {
@@ -742,6 +760,7 @@ impl Workspace {
             closed: Vec::new(),
             services,
             tabs: Vec::new(),
+            groups: groups::Groups::default(),
             active: 0,
             sidebar,
             menu: None,
@@ -817,7 +836,9 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let ids = self.restore_tabs(session, true, window, cx);
+        let mut session = session.clone();
+        session.migrate_groups();
+        let ids = self.restore_tabs(&session, true, window, cx);
         self.restore_shown_workspace(session.workspace.as_ref(), &ids, None);
         self.active = session.active.min(self.tabs.len() - 1);
         self.keep_pins_first();
@@ -841,9 +862,11 @@ impl Workspace {
             .map(Path::to_path_buf);
         // The folder asked for is open already: no second tab of it.
         let mut session = session.clone();
+        session.migrate_groups();
         // The tab open now, when it stands for a tab of the session's workspace.
         let mut kept_in_workspace = None;
-        if let Some(path) = showing
+        if session.groups.is_none()
+            && let Some(path) = showing
             && let Some(ix) = session
                 .tabs
                 .iter()
@@ -962,6 +985,7 @@ impl Workspace {
                 None => {}
             }
         }
+        self.restore_groups(session.groups.as_ref(), &ids);
         ids
     }
 
@@ -1299,6 +1323,7 @@ impl Workspace {
         }
     }
 
+    #[expect(clippy::too_many_lines, reason = "dispatches Explorer events by type")]
     fn on_explorer_event(
         &mut self,
         source: &Entity<Explorer>,
@@ -1313,6 +1338,25 @@ impl Workspace {
             ExplorerEvent::OpenInNewTab { path, activate } => {
                 self.open_child_tab(tab_ix, path.clone(), *activate, window, cx);
             }
+            ExplorerEvent::OpenBeside(path) => {
+                self.open_to_side(self.tabs[tab_ix].group, path.clone(), window, cx);
+            }
+            ExplorerEvent::TransferToGroup { is_move } => {
+                self.transfer_group_menu(source, *is_move, window, cx);
+            }
+            ExplorerEvent::GroupMenu(position) => {
+                self.open_group_menu(self.tabs[tab_ix].group, *position, cx);
+            }
+            ExplorerEvent::SplitGroup { down } => self.split_group_tab(
+                tab_ix,
+                if *down {
+                    groups::Direction::Down
+                } else {
+                    groups::Direction::Right
+                },
+                window,
+                cx,
+            ),
             ExplorerEvent::LockedNav { path, select } => {
                 self.open_child_tab(tab_ix, path.clone(), true, window, cx);
                 if !select.is_empty() {
@@ -1326,6 +1370,7 @@ impl Workspace {
                 self.active_view()
                     .update(cx, |e, cx| e.create_on_arrival(kind, dir, cx));
             }
+            #[cfg(test)]
             ExplorerEvent::ToggleSplit => {
                 if self.tabs[tab_ix].is_split() {
                     self.unsplit(tab_ix, pane_ix, window, cx);
@@ -1390,7 +1435,11 @@ impl Workspace {
                 self.import_settings_from_menu(path.clone(), window, cx);
             }
             ExplorerEvent::FocusOtherPane => {
-                self.activate_pane(tab_ix, 1 - pane_ix.min(1), window, cx);
+                if self.groups.layout.is_split() {
+                    self.focus_group_after(tab_ix, true, window, cx);
+                } else {
+                    self.activate_pane(tab_ix, 1 - pane_ix.min(1), window, cx);
+                }
             }
             ExplorerEvent::StepStop(forward) => {
                 self.step_stop(*forward, window, cx);
@@ -1411,13 +1460,20 @@ impl Workspace {
         names: &[std::sync::Arc<str>],
         cx: &mut Context<Self>,
     ) {
-        let others: Vec<Entity<Explorer>> = self.tabs[tab_ix]
+        let mut others: Vec<Entity<Explorer>> = self.tabs[tab_ix]
             .panes
             .iter()
             .enumerate()
             .filter(|(i, _)| *i != pane_ix)
             .map(|(_, p)| p.view.clone())
             .collect();
+        if self.groups.layout.is_split() {
+            others.extend(self.groups.layout.groups().into_iter().filter_map(|group| {
+                let index = self.group_tab(group)?;
+                (self.tabs[index].group != self.tabs[tab_ix].group)
+                    .then(|| self.tabs[index].view().clone())
+            }));
+        }
         for view in others {
             view.update(cx, |e, cx| {
                 if e.current_path() == Some(dir) {
@@ -1710,9 +1766,12 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> usize {
+        let group = self.active_group();
         let pane = self.make_pane(path, None, Instant::now(), window, cx);
         let at = at.clamp(self.pinned_count(), self.tabs.len());
-        self.tabs.insert(at, Tab::new(pane));
+        let mut tab = Tab::new(pane);
+        tab.group = group;
+        self.tabs.insert(at, tab);
         if activate {
             self.activate(at, window, cx);
         } else {
@@ -1776,6 +1835,7 @@ impl Workspace {
     /// covers the list, otherwise the list. A hidden list can't take keys, so with the list focused
     /// under a page, shortcuts such as Ctrl+W did nothing.
     fn focus_active(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.reconcile_groups();
         self.note_active(cx);
         let focus = self
             .page_focus(cx)
@@ -1807,10 +1867,7 @@ impl Workspace {
         }
         self.remember_closed(ix, cx);
         // Dropping the tab stops its directory service, watchers and searches.
-        self.tabs.remove(ix);
-        if self.active > ix || self.active >= self.tabs.len() {
-            self.active = self.active.saturating_sub(1);
-        }
+        self.remove_tab(ix);
         self.focus_active(window, cx);
         cx.notify();
     }
@@ -1837,6 +1894,7 @@ impl Workspace {
             self.closed.remove(0);
         }
         self.closed.push(ClosedTab {
+            group: tab.group,
             page,
             active_pane: tab.active_pane.min(paths.len() - 1),
             ratio: tab.ratio,
@@ -1872,6 +1930,9 @@ impl Workspace {
             return;
         };
         let mut at = self.insert_tab(first, closed.at, true, window, cx);
+        if self.groups.layout.groups().contains(&closed.group) {
+            self.tabs[at].group = closed.group;
+        }
         if closed.pinned {
             // Back among the pinned tabs, where it was.
             self.tabs[at].pinned = true;
@@ -1926,7 +1987,8 @@ impl Workspace {
         let Some(id) = self.tabs.get(keep).map(|t| t.id) else {
             return;
         };
-        self.close_unpinned_except(Some(id), window, cx);
+        let group = self.tabs[keep].group;
+        self.close_unpinned_except(Some(id), Some(group), window, cx);
     }
 
     /// Tab context menu "Close all tabs": closes every tab that isn't pinned. With nothing
@@ -1936,9 +1998,9 @@ impl Workspace {
             let at = self.tabs.len();
             let at = self.insert_tab(home(), at, false, window, cx);
             let id = self.tabs[at].id;
-            self.close_unpinned_except(Some(id), window, cx);
+            self.close_unpinned_except(Some(id), None, window, cx);
         } else {
-            self.close_unpinned_except(None, window, cx);
+            self.close_unpinned_except(None, None, window, cx);
         }
     }
 
@@ -1947,6 +2009,7 @@ impl Workspace {
     fn close_unpinned_except(
         &mut self,
         keep: Option<u64>,
+        group: Option<groups::GroupId>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -1954,7 +2017,7 @@ impl Workspace {
         // Close from the back so indices stay valid; the first closed is restored last.
         for ix in (0..self.tabs.len()).rev() {
             let tab = &self.tabs[ix];
-            if !tab.pinned && Some(tab.id) != keep {
+            if !tab.pinned && Some(tab.id) != keep && group.is_none_or(|group| group == tab.group) {
                 self.remember_closed(ix, cx);
                 self.tabs.remove(ix);
             }
@@ -2083,6 +2146,7 @@ impl Workspace {
             }
             // Reopens next to the tab, on the side it was on.
             self.closed.push(ClosedTab {
+                group: tab.group,
                 paths: vec![path],
                 at: tab_ix + side,
                 active_pane: 0,
@@ -2109,13 +2173,11 @@ impl Workspace {
     }
 
     fn next_tab(&mut self, _: &NextTab, window: &mut Window, cx: &mut Context<Self>) {
-        let ix = (self.active + 1) % self.tabs.len();
-        self.activate(ix, window, cx);
+        self.step_group_tab(true, window, cx);
     }
 
     fn prev_tab(&mut self, _: &PrevTab, window: &mut Window, cx: &mut Context<Self>) {
-        let ix = (self.active + self.tabs.len() - 1) % self.tabs.len();
-        self.activate(ix, window, cx);
+        self.step_group_tab(false, window, cx);
     }
 
     /// Ctrl+1..8 switches to tab N, Ctrl+9 to the last tab, as in browsers.
@@ -2127,13 +2189,16 @@ impl Workspace {
         let Ok(n) = ks.key.parse::<usize>() else {
             return;
         };
+        let tabs = self.tabs_in_active_group();
         let ix = match n {
-            1..=8 => n - 1,
-            9 => self.tabs.len() - 1,
+            1..=8 => tabs.get(n - 1),
+            9 => tabs.last(),
             _ => return,
         };
-        self.activate(ix, window, cx);
-        cx.stop_propagation();
+        if let Some(&ix) = ix {
+            self.activate(ix, window, cx);
+            cx.stop_propagation();
+        }
     }
 
     fn navigate_active(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
@@ -2159,20 +2224,29 @@ impl Workspace {
             hwnd,
             self.active,
             &self.api_tabs(cx),
+            self.api_groups(),
         );
     }
 
     /// Tests: the integration API's picture of this window.
     #[cfg(test)]
     pub(crate) fn api_state_for_test(&self, cx: &App) -> crate::api::WindowState {
-        crate::api::window_state(0, self.active, &self.api_tabs(cx))
+        crate::api::window_state(0, self.active, &self.api_tabs(cx), self.api_groups())
     }
 
     /// Tests: publishes this window's state as window `id` with HWND `hwnd`; whether it was
     /// built again (see [`crate::api::publish`]).
     #[cfg(test)]
     pub(crate) fn api_publish_for_test(&self, id: u64, hwnd: isize, cx: &App) -> bool {
-        crate::api::publish(id, hwnd, self.active, &self.api_tabs(cx))
+        crate::api::publish(id, hwnd, self.active, &self.api_tabs(cx), self.api_groups())
+    }
+
+    fn api_groups(&self) -> Option<groups::SessionGroups> {
+        if !self.groups.layout.is_split() {
+            return None;
+        }
+        let tabs: Vec<_> = self.tabs.iter().map(|tab| (tab.group, tab.id)).collect();
+        self.groups_snapshot(&tabs)
     }
 
     /// What the integration API reads from each tab and pane.
@@ -2414,36 +2488,12 @@ impl Workspace {
         to
     }
 
-    /// Drops tab `from` on the right half of the content area: merges it with tab `into` as a split, `from` on the right.
-    fn merge_tabs(
-        &mut self,
-        from: usize,
-        into: usize,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if from == into
-            || from >= self.tabs.len()
-            || into >= self.tabs.len()
-            || self.tabs[from].is_split()
-            || self.tabs[into].is_split()
-        {
+    /// Before paint, gives each pane its layout info (split, active, the other side's folder).
+    fn sync_panes(&mut self, window: &Window, cx: &mut Context<Self>) {
+        if self.groups.layout.is_split() {
+            self.sync_group_panes(window, cx);
             return;
         }
-        let moved = self.tabs.remove(from);
-        let into = if from < into { into - 1 } else { into };
-        self.tabs[into].synced = false;
-        let tab = &mut self.tabs[into];
-        tab.panes.extend(moved.panes);
-        tab.active_pane = 1;
-        tab.ratio = 0.5;
-        self.active = into;
-        self.focus_active(window, cx);
-        cx.notify();
-    }
-
-    /// Before paint, gives each pane its layout info (split, active, the other side's folder).
-    fn sync_panes(&mut self, cx: &mut Context<Self>) {
         let tab = &self.tabs[self.active];
         let split = tab.is_split();
         // Split view shows one preview for the tab, at its right end, following the active side.
@@ -2468,6 +2518,7 @@ impl Workspace {
         let last = tab.panes.len() - 1;
         for (i, pane) in tab.panes.iter().enumerate() {
             let info = PaneInfo {
+                group_count: 1,
                 split,
                 active: i == tab.active_pane,
                 peer: if split {
@@ -2757,16 +2808,7 @@ impl Workspace {
         };
 
         if *split {
-            // Already split: open on the other side.
-            let tab_ix = self.active;
-            if self.tabs[tab_ix].is_split() {
-                let other = 1 - self.tabs[tab_ix].active_pane.min(1);
-                let view = self.tabs[tab_ix].panes[other].view.clone();
-                view.update(cx, |e, cx| e.navigate(path, NavKind::New, cx));
-                self.activate_pane(tab_ix, other, window, cx);
-            } else {
-                self.split(tab_ix, path, window, cx);
-            }
+            self.open_to_side(self.active_group(), path, window, cx);
         } else {
             let at = self.tabs.len();
             if crate::explorer::same_folder(&path, &self.current_dir(cx)) {
@@ -2903,49 +2945,6 @@ impl Workspace {
 }
 
 impl Workspace {
-    /// While dragging a tab over the content area, the right half is a drop zone for split view (Arc's split gesture).
-    fn render_split_drop_zone(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let from = self.tab_drag.tab?;
-        let into = self.active;
-        if from == into
-            || self.tabs.get(from).is_none_or(Tab::is_split)
-            || self.tabs[into].is_split()
-        {
-            return None;
-        }
-        let title = self.tabs[from].view().read(cx).tab_title();
-        Some(
-            div()
-                .id("split-drop-zone")
-                .absolute()
-                .top(if Self::horizontal_tabs(cx) {
-                    theme::h_bar() + theme::h_bar()
-                } else {
-                    theme::h_bar()
-                })
-                .bottom(theme::paper_gap())
-                .right(theme::paper_gap())
-                .w((self.panes_width_hint() - theme::paper_gap()) / 2.)
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded(theme::r_paper())
-                .border_2()
-                .border_color(theme::signal_line())
-                .bg(theme::signal_wash())
-                .text_color(theme::text())
-                .font_weight(theme::FW_STRONG)
-                .child(t!("split.drop_here", name = title).to_string())
-                .drag_over::<DraggedTab>(|s, _, _, _| s.border_color(theme::signal()))
-                .on_drop(cx.listener(move |this, dragged: &DraggedTab, window, cx| {
-                    // The tab may already have moved during the drag; use its current index.
-                    let from = this.tab_drag.tab.take().unwrap_or(dragged.ix);
-                    this.merge_tabs(from, into, window, cx);
-                }))
-                .into_any_element(),
-        )
-    }
-
     /// When dragged files leave the window, hand off from Arke's drag to Windows drag and drop so they can
     /// land in browsers, mail, the desktop and so on. Mouse moves are only tracked while a drag is active.
     fn render_drag_out_watch(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -3138,6 +3137,7 @@ impl Workspace {
             self.sidebar
                 .update(cx, |s, _| s.favorite_drag.pin_dragging = false);
             self.tab_drag.tab = None;
+            self.tab_drag.group = None;
             self.tab_drag.tabs_origin = None;
             menuprefs::forget_reorder();
             self.close_tab_ghost(cx);
@@ -3165,6 +3165,7 @@ impl Render for Workspace {
     )]
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         crate::frame_probe::frame_started();
+        self.reconcile_groups();
         crate::a11y::sync(window);
         {
             let sidebar = self.sidebar.read(cx);
@@ -3194,7 +3195,7 @@ impl Render for Workspace {
         });
         self.tab_layout.borrow_mut().clear();
         self.sync_locks(cx);
-        self.sync_panes(cx);
+        self.sync_panes(window, cx);
         self.settings_follow_navigation(cx);
         self.recycle_follow_navigation(cx);
         self.home_follow_navigation(cx);
@@ -3229,6 +3230,7 @@ impl Render for Workspace {
             // Settings and Recycle Bin pages replace the panes; the sidebar stays.
             .child(match self.render_settings_page() {
                 Some(page) => page,
+                None if self.groups.layout.is_split() => self.render_groups(window, cx),
                 None => match self.render_recycle_page(window, cx) {
                     Some(page) => page,
                     None => match self.render_home_page(window, cx) {
@@ -3277,6 +3279,12 @@ impl Render for Workspace {
                 view.update(cx, |e, _| e.open_terminal(&[]));
             }))
             .on_action(cx.listener(Self::new_window))
+            .on_action(cx.listener(|this, _: &FocusNextGroup, window, cx| {
+                this.focus_group_after(this.active, true, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &FocusPreviousGroup, window, cx| {
+                this.focus_group_after(this.active, false, window, cx);
+            }))
             .on_action(cx.listener(Self::toggle_sidebar))
             .on_action(cx.listener(Self::focus_next_region))
             .on_action(cx.listener(Self::focus_prev_region))
@@ -3394,7 +3402,7 @@ impl Render for Workspace {
                 }
             })
             .child(body)
-            .children(self.render_split_drop_zone(cx))
+            .children(self.group_drop_zone(window, cx))
             // Horizontal tabs: the pin zone floats under the start of the strip, where the pinned
             // tabs are, without moving the tabs.
             .when(horizontal, |d| {

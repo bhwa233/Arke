@@ -52,6 +52,7 @@ pub(super) fn next_tab_id() -> u64 {
 pub(super) struct TabDrag {
     /// Tab being dragged; dropping on the right half of the content area splits, like Arc.
     pub(super) tab: Option<usize>,
+    pub(super) group: Option<super::groups::GroupId>,
     /// The tabs' drag to reorder, by tab id: the dragged tab's place stays empty, the others
     /// slide. Shared with the sidebar, which draws the tabs in its list (`TabsSnapshot`).
     pub(super) tabs: std::rc::Rc<Reorder<u64>>,
@@ -252,6 +253,9 @@ impl Workspace {
     /// A tab reports its bounds during a drag: the dragged tab moves here once its midline is
     /// crossed.
     fn on_tab_drag_move(&mut self, id: u64, e: &DragMoveEvent<DraggedTab>, cx: &mut Context<Self>) {
+        if self.tab_drag.group.is_some() {
+            return;
+        }
         let Some(from) = self.tab_drag.tab else {
             return;
         };
@@ -261,8 +265,12 @@ impl Workspace {
         if over == from || self.tab_drag.moved {
             return;
         }
-        let horizontal = Self::horizontal_tabs(cx);
         let p = e.event.position;
+        let strip_group = self.tab_layout.borrow().group_strip_at(p);
+        if self.tabs[from].group != self.tabs[over].group {
+            return;
+        }
+        let horizontal = strip_group.is_some() || Self::horizontal_tabs(cx);
         let b = e.bounds;
         // The cursor must be on the tab strip (within this tab on the cross axis), and among the
         // tabs: on its way up to the favorites over the sidebar, the tab stays where it is.
@@ -481,8 +489,18 @@ impl Sidebar {
             // Let go over the tabs: its position was already updated during the drag, so it only
             // glides into its place. Taken by the slot, which is there for its own tab too (the
             // dragged tab is hidden, and a hidden tab takes no drop).
-            .on_drop(self.on_window(|this, _: &DraggedTab, window, cx| {
-                if let Some(tab) = this.tab_drag.tab.take().and_then(|ix| this.tabs.get(ix)) {
+            .on_drop(self.on_window(move |this, _: &DraggedTab, window, cx| {
+                if this.tab_drag.group.is_some() {
+                    return;
+                }
+                if let Some(from) = this.tab_drag.tab.take() {
+                    if let Some(over) = this.tabs.iter().position(|t| t.id == id)
+                        && this.tabs[from].group != this.tabs[over].group
+                    {
+                        this.drop_tab_into_group(from, this.tabs[over].group, over, window, cx);
+                        return;
+                    }
+                    let tab = &this.tabs[from];
                     this.tab_drag
                         .tabs
                         .settle(tab.id, window.mouse_position(), 1.);

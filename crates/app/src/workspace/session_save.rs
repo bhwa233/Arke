@@ -48,6 +48,8 @@ impl Workspace {
         let shown = self.saved.shown();
         let mut tabs: Vec<crate::settings::SessionTab> = Vec::with_capacity(self.tabs.len());
         let mut shown_tabs = Vec::new();
+        let mut indices = Vec::new();
+        let mut active = 0;
         for (ix, tab) in self.tabs.iter().enumerate() {
             let panes: Vec<PathBuf> = tab
                 .panes
@@ -57,6 +59,10 @@ impl Workspace {
             if panes.is_empty() {
                 continue;
             }
+            if ix == self.active {
+                active = tabs.len();
+            }
+            indices.push((tab.group, tab.id));
             if shown.is_some_and(|s| s.has(tab.id)) {
                 shown_tabs.push(tabs.len());
             }
@@ -78,9 +84,10 @@ impl Workspace {
                     tabs: shown_tabs,
                 });
         crate::settings::Session {
-            active: self.active.min(tabs.len().saturating_sub(1)),
+            active,
             tabs,
             workspace,
+            groups: self.groups_snapshot(&indices),
         }
     }
 
@@ -93,6 +100,8 @@ impl Workspace {
         // workspace.
         let mut kept = 0;
         let mut shown_tabs = Vec::new();
+        let mut indices = Vec::new();
+        let mut active = 0;
         for (ix, tab) in self.tabs.iter().enumerate() {
             let saved_tab = saved.tabs.get(kept);
             let mut panes = 0;
@@ -110,6 +119,10 @@ impl Workspace {
             if panes == 0 {
                 continue;
             }
+            if ix == self.active {
+                active = kept;
+            }
+            indices.push((tab.group, tab.id));
             let Some(saved_tab) = saved_tab else {
                 return false;
             };
@@ -142,7 +155,8 @@ impl Workspace {
             .filter(|_| !shown_tabs.is_empty())
             .map(|s| (s.name(), shown_tabs.as_slice()));
         kept == saved.tabs.len()
-            && saved.active == self.active.min(kept.saturating_sub(1))
+            && saved.active == active
+            && saved.groups == self.groups_snapshot(&indices)
             && saved
                 .workspace
                 .as_ref()

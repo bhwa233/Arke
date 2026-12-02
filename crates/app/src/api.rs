@@ -371,7 +371,13 @@ pub(crate) fn state_json(snapshot: &Snapshot, selection: bool) -> Value {
                     json!({ "active": t == window.active_tab, "panes": panes })
                 })
                 .collect();
-            json!({ "hwnd": hwnd_text(window.hwnd), "active": w == 0, "tabs": tabs })
+            let mut value =
+                json!({ "hwnd": hwnd_text(window.hwnd), "active": w == 0, "tabs": tabs });
+            if let Some(groups) = &window.groups {
+                value["groups"] = json!(groups.groups);
+                value["layout"] = json!(groups.layout);
+            }
+            value
         })
         .collect();
     json!({ "v": VERSION, "windows": windows })
@@ -619,11 +625,12 @@ pub(crate) struct TabState {
     pub(crate) active_pane: usize,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) struct WindowState {
     pub(crate) hwnd: isize,
     pub(crate) tabs: Vec<TabState>,
     pub(crate) active_tab: usize,
+    pub(crate) groups: Option<crate::workspace::groups::SessionGroups>,
 }
 
 /// The windows a reply describes.
@@ -898,25 +905,37 @@ fn selection_of(pane: &PaneInput<'_>) -> Vec<String> {
 /// Keeps the state of one window fresh; called as it renders. When nothing it is made from
 /// changed (nearly every frame) nothing is built: the last key is compared with the panes in
 /// place. Returns whether the state was built and published again.
-pub(crate) fn publish(window: u64, hwnd: isize, active_tab: usize, tabs: &[TabInput<'_>]) -> bool {
+pub(crate) fn publish(
+    window: u64,
+    hwnd: isize,
+    active_tab: usize,
+    tabs: &[TabInput<'_>],
+    groups: Option<crate::workspace::groups::SessionGroups>,
+) -> bool {
     let same = WINDOWS
         .lock()
         .get(&window)
-        .is_some_and(|p| p.key.matches(hwnd, active_tab, tabs));
+        .is_some_and(|p| p.state.groups == groups && p.key.matches(hwnd, active_tab, tabs));
     if same {
         return false;
     }
     let key = WindowKey::of(hwnd, active_tab, tabs);
-    let state = Arc::new(window_state(hwnd, active_tab, tabs));
+    let state = Arc::new(window_state(hwnd, active_tab, tabs, groups));
     WINDOWS.lock().insert(window, Published { key, state });
     true
 }
 
 /// A window's state, selections listed.
-pub(crate) fn window_state(hwnd: isize, active_tab: usize, tabs: &[TabInput<'_>]) -> WindowState {
+pub(crate) fn window_state(
+    hwnd: isize,
+    active_tab: usize,
+    tabs: &[TabInput<'_>],
+    groups: Option<crate::workspace::groups::SessionGroups>,
+) -> WindowState {
     WindowState {
         hwnd,
         active_tab,
+        groups,
         tabs: tabs
             .iter()
             .map(|tab| TabState {
@@ -1252,6 +1271,7 @@ mod tests {
                     active_pane: 0,
                 }],
                 active_tab: 0,
+                groups: None,
             })
         };
         let snapshot = Snapshot {

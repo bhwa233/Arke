@@ -397,6 +397,8 @@ const fn half() -> f32 {
 pub(crate) struct Session {
     pub(crate) tabs: Vec<SessionTab>,
     pub(crate) active: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) groups: Option<crate::workspace::groups::SessionGroups>,
     /// The saved workspace the window showed (#269), so its name comes back with the tabs.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) workspace: Option<SessionWorkspace>,
@@ -1862,6 +1864,7 @@ impl Settings {
         Session {
             tabs,
             active: 0,
+            groups: None,
             workspace: None,
         }
     }
@@ -2159,6 +2162,7 @@ mod tests {
             session: Session {
                 tabs: vec![tab(path)],
                 active: 0,
+                groups: None,
                 workspace: None,
             },
             place: None,
@@ -2897,6 +2901,7 @@ mod tests {
                         page: None,
                     }],
                     active: 0,
+                    groups: None,
                     workspace: None,
                 },
                 place: None,
@@ -3061,6 +3066,7 @@ mod tests {
                 page: Some(SessionPage::Settings),
             }],
             active: 0,
+            groups: None,
             workspace: None,
         };
         let v0_11 = Settings {

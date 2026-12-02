@@ -403,7 +403,12 @@ fn a_screen_reader_can_press_and_open(cx: &mut TestAppContext) {
         gpui::AccessibleAction::Click,
     );
     assert_eq!(
-        ws.update(cx, |ws, cx| ws.all_paths_for_test(cx))[0].len(),
+        ws.update(cx, |ws, cx| ws
+            .api_state_for_test(cx)
+            .groups
+            .unwrap()
+            .groups
+            .len()),
         2,
         "split by Click"
     );

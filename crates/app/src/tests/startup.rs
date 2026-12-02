@@ -18,6 +18,7 @@ fn restores_last_session_tabs(cx: &mut TestAppContext) {
         crate::workspace::bind_keys(cx);
     });
     let session = Session {
+        groups: None,
         workspace: None,
         tabs: vec![
             SessionTab {
@@ -46,13 +47,12 @@ fn restores_last_session_tabs(cx: &mut TestAppContext) {
         shell: Arc::new(FakeShell::default()),
         remotes: crate::remote_shell::test_remotes(),
     };
-    let restore = session.clone();
     let (ws, cx) = cx.add_window_view(move |window, cx| {
         Workspace::new(
             services,
             PathBuf::from(r"C:\t"),
             false,
-            Some(restore),
+            Some(session),
             None,
             Instant::now(),
             window,
@@ -67,22 +67,28 @@ fn restores_last_session_tabs(cx: &mut TestAppContext) {
             0,
             "active side of the split should be restored"
         );
-        let panes: Vec<_> = ws
-            .pane_views()
-            .iter()
+        let tabs: Vec<_> = ws
+            .tab_views()
             .map(|v| v.read(cx).display_path().map(Path::to_path_buf))
             .collect();
         assert_eq!(
-            panes,
+            tabs,
             [
+                Some(PathBuf::from(r"C:\t")),
                 Some(PathBuf::from(r"C:\t\one")),
                 Some(PathBuf::from(r"C:\t\two"))
             ]
         );
-        assert_eq!(
-            ws.session_snapshot(cx),
-            session,
-            "snapshot should match the restored session"
+        let snapshot = ws.session_snapshot(cx);
+        let groups = snapshot.groups.unwrap();
+        assert_eq!(groups.groups[0].tabs, [0, 1]);
+        assert_eq!(groups.groups[0].active, 1);
+        assert_eq!(groups.groups[1].tabs, [2]);
+        assert!(groups.synced);
+        assert!(
+            matches!(groups.layout, crate::workspace::groups::Layout::Split {
+            ratio, horizontal: true, ..
+        } if (ratio - 0.3).abs() < f32::EPSILON)
         );
     });
 }
@@ -102,6 +108,7 @@ fn restores_home_from_the_last_session(cx: &mut TestAppContext) {
         crate::workspace::bind_keys(cx);
     });
     let session = Session {
+        groups: None,
         workspace: None,
         tabs: vec![SessionTab {
             panes: vec![PathBuf::from(r"C:\t")],
@@ -180,6 +187,7 @@ fn the_cold_start_is_timed_on_the_tab_shown(cx: &mut TestAppContext) {
     fs.insert_many(r"C:\a", 3);
     fs.insert_many(r"C:\b", 4);
     let session = crate::settings::Session {
+        groups: None,
         workspace: None,
         tabs: vec![saved_tab(r"C:\a", false), saved_tab(r"C:\b", false)],
         active: 1,
@@ -208,6 +216,7 @@ fn a_folder_under_home_is_not_a_cold_start(cx: &mut TestAppContext) {
     let fs = FakeFs::new();
     fs.insert_many(r"C:\a", 3);
     let session = crate::settings::Session {
+        groups: None,
         workspace: None,
         tabs: vec![saved_tab(r"C:\a", true)],
         active: 0,
@@ -229,6 +238,7 @@ fn a_later_folder_is_not_the_cold_starts_listing(cx: &mut TestAppContext) {
     fs.insert_many(r"C:\b", 4);
     fs.hang(r"C:\a");
     let session = crate::settings::Session {
+        groups: None,
         workspace: None,
         tabs: vec![saved_tab(r"C:\a", false)],
         active: 0,
@@ -259,6 +269,7 @@ fn a_window_opened_on_request_is_timed_from_the_request(cx: &mut TestAppContext)
     let fs = FakeFs::new();
     fs.insert_many(r"C:\a", 3);
     let session = crate::settings::Session {
+        groups: None,
         workspace: None,
         tabs: vec![saved_tab(r"C:\a", false)],
         active: 0,

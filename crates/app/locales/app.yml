@@ -4410,6 +4410,22 @@ menu.open_in_new_tab:
   es: Abrir en pestaña nueva
   pt-BR: Abrir em nova guia
   ja: 新しいタブで開く
+menu.open_in_split:
+  en: Open to the side
+  zh-TW: 在側邊開啟
+  zh-CN: 在侧边打开
+  de: Im geteilten Bereich rechts öffnen
+  es: Abrir en un panel a la derecha
+  pt-BR: Abrir em painel à direita
+  ja: 右に分割して開く
+menu.open_in_other_pane:
+  en: Open in other pane
+  zh-TW: 在另一個窗格開啟
+  zh-CN: 在另一窗格打开
+  de: Im anderen Bereich öffnen
+  es: Abrir en el otro panel
+  pt-BR: Abrir no outro painel
+  ja: もう一方のペインで開く
 menu.ctrl_click:
   en: Ctrl+click
   zh-TW: Ctrl+按一下
@@ -7476,6 +7492,158 @@ sidebar.close_side:
   es: Cerrar el lado activo
   pt-BR: Fechar lado ativo
   ja: アクティブな側を閉じる
+sidebar.split_right:
+  en: Split right
+  zh-TW: 向右分割
+  zh-CN: 向右拆分
+  de: Nach rechts teilen
+  es: Dividir a la derecha
+  pt-BR: Dividir à direita
+  ja: 右に分割
+groups.title:
+  en: Group %{n}
+  zh-TW: 第 %{n} 組
+  zh-CN: 第 %{n} 组
+  de: Gruppe %{n}
+  es: Grupo %{n}
+  pt-BR: Grupo %{n}
+  ja: グループ %{n}
+groups.split_left:
+  en: Split left
+  zh-TW: 向左分割
+  zh-CN: 向左拆分
+  de: Nach links teilen
+  es: Dividir a la izquierda
+  pt-BR: Dividir à esquerda
+  ja: 左に分割
+groups.split_up:
+  en: Split up
+  zh-TW: 向上分割
+  zh-CN: 向上拆分
+  de: Nach oben teilen
+  es: Dividir arriba
+  pt-BR: Dividir acima
+  ja: 上に分割
+groups.split_down:
+  en: Split down
+  zh-TW: 向下分割
+  zh-CN: 向下拆分
+  de: Nach unten teilen
+  es: Dividir abajo
+  pt-BR: Dividir abaixo
+  ja: 下に分割
+groups.move_left:
+  en: Move left
+  zh-TW: 向左移動
+  zh-CN: 向左移动
+  de: Nach links verschieben
+  es: Mover a la izquierda
+  pt-BR: Mover à esquerda
+  ja: 左に移動
+groups.move_right:
+  en: Move right
+  zh-TW: 向右移動
+  zh-CN: 向右移动
+  de: Nach rechts verschieben
+  es: Mover a la derecha
+  pt-BR: Mover à direita
+  ja: 右に移動
+groups.move_up:
+  en: Move up
+  zh-TW: 向上移動
+  zh-CN: 向上移动
+  de: Nach oben verschieben
+  es: Mover arriba
+  pt-BR: Mover acima
+  ja: 上に移動
+groups.move_down:
+  en: Move down
+  zh-TW: 向下移動
+  zh-CN: 向下移动
+  de: Nach unten verschieben
+  es: Mover abajo
+  pt-BR: Mover abaixo
+  ja: 下に移動
+groups.split_move:
+  en: Split and move
+  zh-TW: 分割與移動
+  zh-CN: 拆分与移动
+  de: Teilen und verschieben
+  es: Dividir y mover
+  pt-BR: Dividir e mover
+  ja: 分割と移動
+groups.copy_to:
+  en: Copy to group…
+  zh-TW: 複製到群組…
+  zh-CN: 复制到组…
+  de: In Gruppe kopieren…
+  es: Copiar a un grupo…
+  pt-BR: Copiar para grupo…
+  ja: グループにコピー…
+groups.move_to:
+  en: Move to group…
+  zh-TW: 移到群組…
+  zh-CN: 移到组…
+  de: In Gruppe verschieben…
+  es: Mover a un grupo…
+  pt-BR: Mover para grupo…
+  ja: グループに移動…
+groups.copy_to_path:
+  en: "Copy to %{path}"
+  zh-TW: "複製到 %{path}"
+  zh-CN: "复制到 %{path}"
+  de: "Nach %{path} kopieren"
+  es: "Copiar a %{path}"
+  pt-BR: "Copiar para %{path}"
+  ja: "%{path} にコピー"
+groups.move_to_path:
+  en: "Move to %{path}"
+  zh-TW: "移到 %{path}"
+  zh-CN: "移到 %{path}"
+  de: "Nach %{path} verschieben"
+  es: "Mover a %{path}"
+  pt-BR: "Mover para %{path}"
+  ja: "%{path} に移動"
+groups.move_window:
+  en: Move group to new window
+  zh-TW: 將群組移到新視窗
+  zh-CN: 将组移到新窗口
+  de: Gruppe in neues Fenster verschieben
+  es: Mover el grupo a una ventana nueva
+  pt-BR: Mover grupo para nova janela
+  ja: グループを新しいウィンドウに移動
+groups.copy_window:
+  en: Copy group to new window
+  zh-TW: 將群組複製到新視窗
+  zh-CN: 将组复制到新窗口
+  de: Gruppe in neues Fenster kopieren
+  es: Copiar el grupo a una ventana nueva
+  pt-BR: Copiar grupo para nova janela
+  ja: グループを新しいウィンドウにコピー
+groups.close:
+  en: Close group
+  zh-TW: 關閉群組
+  zh-CN: 关闭组
+  de: Gruppe schließen
+  es: Cerrar grupo
+  pt-BR: Fechar grupo
+  ja: グループを閉じる
+sidebar.move_tab_to_new_window:
+  en: Move tab to new window
+  zh-TW: 將分頁移到新視窗
+  zh-CN: 将标签页移到新窗口
+  de: Registerkarte in neues Fenster verschieben
+  es: Mover pestaña a una ventana nueva
+  pt-BR: Mover guia para nova janela
+  ja: タブを新しいウィンドウに移動
+sidebar.copy_tab_to_new_window:
+  en: Copy tab to new window
+  zh-TW: 將分頁複製到新視窗
+  zh-CN: 将标签页复制到新窗口
+  de: Registerkarte in neues Fenster kopieren
+  es: Copiar pestaña a una ventana nueva
+  pt-BR: Copiar guia para nova janela
+  ja: タブを新しいウィンドウにコピー
 sidebar.unsplit:
   en: "Back to one pane"
   zh-TW: 取消分割

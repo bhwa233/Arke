@@ -376,6 +376,10 @@ impl Workspace {
         self.pages.kind_of(view).map(PageKind::icon)
     }
 
+    pub(super) fn page_kind(&self, view: EntityId) -> Option<PageKind> {
+        self.pages.kind_of(view)
+    }
+
     /// One page per tab: closes whatever page this tab already has before opening another.
     pub(super) fn clear_pages_here(&mut self) {
         let here = self.active_view().entity_id();

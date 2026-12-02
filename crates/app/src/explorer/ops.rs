@@ -1323,6 +1323,8 @@ impl Explorer {
     ) {
         if self.pane.peer.is_some() {
             self.transfer_to_peer(false, cx);
+        } else if self.pane.group_count > 2 {
+            cx.emit(super::ExplorerEvent::TransferToGroup { is_move: false });
         } else {
             cx.propagate();
         }
@@ -1337,6 +1339,8 @@ impl Explorer {
     ) {
         if self.pane.peer.is_some() {
             self.transfer_to_peer(true, cx);
+        } else if self.pane.group_count > 2 {
+            cx.emit(super::ExplorerEvent::TransferToGroup { is_move: true });
         } else {
             cx.propagate();
         }
@@ -1347,6 +1351,15 @@ impl Explorer {
         let Some(dest) = self.pane.peer.clone() else {
             return;
         };
+        self.transfer_selection(dest, is_move, cx);
+    }
+
+    pub(crate) fn transfer_selection(
+        &mut self,
+        dest: PathBuf,
+        is_move: bool,
+        cx: &mut Context<Self>,
+    ) {
         let sources: Vec<PathBuf> = self
             .selected_targets()
             .into_iter()

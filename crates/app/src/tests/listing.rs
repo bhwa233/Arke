@@ -356,14 +356,21 @@ fn chinese_file_names_sort_without_panic(cx: &mut TestAppContext) {
     );
     let (view, cx) = setup(cx, fs, Arc::default(), r"C:\zh");
     wait_until(cx, &view, "load", loaded(r"C:\zh"));
+    let sorted = view.update(cx, |v, _| names(v));
+    assert_eq!(sorted.first().map(String::as_str), Some("專案"));
+    let index = |name| sorted.iter().position(|entry| entry == name).unwrap();
+    assert!(index("報告_2.docx") < index("報告_10.docx"));
+    // The system locale decides the order between different stems.
+    let mut entries = sorted;
+    entries.sort_unstable();
     assert_eq!(
-        view.update(cx, |v, _| names(v)),
+        entries,
         [
-            "專案",
-            "報告_2.docx",
             "報告_10.docx",
+            "報告_2.docx",
             "報表_10.xlsx",
-            "照片.png"
+            "專案",
+            "照片.png",
         ]
     );
 }

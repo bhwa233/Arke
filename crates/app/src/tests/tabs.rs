@@ -390,10 +390,11 @@ fn saved_workspaces_save_open_and_show_in_ctrl_t(cx: &mut TestAppContext) {
     ws.update(cx, |ws, cx| {
         assert_eq!(
             ws.all_paths_for_test(cx),
-            [vec![p(r"C:\t")], vec![p(r"C:\t\one"), p(r"C:\t\two")]]
+            [vec![p(r"C:\t")], vec![p(r"C:\t\one")], vec![p(r"C:\t\two")]]
         );
-        assert_eq!(ws.pinned_for_test(), [true, false]);
-        assert_eq!(ws.active, 1, "the tab that was active when saved");
+        assert_eq!(ws.pinned_for_test(), [true, false, false]);
+        assert_eq!(ws.session_snapshot(cx).groups.unwrap().groups.len(), 2);
+        assert_eq!(ws.active, 2, "the right pane was active when saved");
     });
     // The replaced tab comes back with Ctrl+Shift+T.
     cx.simulate_keystrokes("ctrl-shift-t");
@@ -558,6 +559,7 @@ fn the_workspace_name_comes_back_with_the_session(cx: &mut TestAppContext) {
     let session = Session {
         tabs: vec![tab(r"C:\p"), tab(r"C:\q"), tab(r"C:\r")],
         active: 0,
+        groups: None,
         workspace: Some(SessionWorkspace {
             name: "Work".to_owned(),
             tabs: vec![0, 2],
@@ -3457,6 +3459,7 @@ fn restored_pinned_tabs_are_locked(cx: &mut TestAppContext) {
         page: None,
     };
     let session = Session {
+        groups: None,
         workspace: None,
         tabs: vec![tab(r"C:\p", true), tab(r"C:\q", false)],
         active: 0,
@@ -3741,6 +3744,7 @@ fn session_restore_brings_back_several_home_tabs(cx: &mut TestAppContext) {
         page: None,
     };
     let session = Session {
+        groups: None,
         workspace: None,
         tabs: vec![tab(r"C:\p", true), tab(r"C:\q", true), tab(r"C:\r", false)],
         active: 0,
@@ -3798,6 +3802,7 @@ fn session_restore_brings_back_settings_and_recycle_bin_tabs(cx: &mut TestAppCon
         page,
     };
     let session = Session {
+        groups: None,
         workspace: None,
         tabs: vec![
             tab(r"C:\p", None),

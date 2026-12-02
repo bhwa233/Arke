@@ -173,6 +173,8 @@ impl Tree {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum SidebarAction {
     OpenInNewTab(PathBuf),
+    OpenBeside(PathBuf),
+    OpenInNewWindow(PathBuf),
     TogglePin(PathBuf),
     /// Move a tile down to the pinned list.
     MoveToList(PathBuf),
@@ -196,10 +198,28 @@ pub(super) enum SidebarAction {
     CloseTab(usize),
     DuplicateTab(usize),
     CloseOtherTabs(usize),
-    CloseAllTabs,
+    CloseAllTabs(usize),
     TogglePinTab(usize),
     ReopenClosedTab,
     Unsplit(usize),
+    SplitTab(usize, super::groups::Direction),
+    SplitAndMove(usize),
+    MoveTab(usize, super::groups::Direction),
+    CloseGroup(super::groups::GroupId),
+    GroupInNewWindow {
+        group: super::groups::GroupId,
+        move_tabs: bool,
+    },
+    TransferToGroup {
+        source: gpui::EntityId,
+        group: super::groups::GroupId,
+        path: PathBuf,
+        is_move: bool,
+    },
+    TabInNewWindow {
+        index: usize,
+        move_tab: bool,
+    },
     /// Close a split tab's active side (Ctrl+W).
     CloseSide(usize),
     /// Windows "Map network drive" dialog.
@@ -265,7 +285,7 @@ pub(super) enum SidebarAction {
 /// One row of a sidebar or Home menu.
 pub(super) type SidebarRow = (SharedString, SidebarAction);
 
-fn row(label: std::borrow::Cow<'_, str>, action: SidebarAction) -> SidebarRow {
+pub(super) fn row(label: std::borrow::Cow<'_, str>, action: SidebarAction) -> SidebarRow {
     (label.into_owned().into(), action)
 }
 
@@ -311,12 +331,17 @@ const fn menu_glyph(action: &SidebarAction) -> Option<Icon> {
         | A::ShelfRemove(_)
         | A::ShelfClear
         | A::CloseTab(_)
-        | A::CloseSide(_) => Icon::Close,
+        | A::CloseSide(_)
+        | A::CloseGroup(_) => Icon::Close,
         A::DuplicateTab(_) => Icon::TabNew,
         A::ReopenClosedTab => Icon::Restore,
-        A::Unsplit(_) => Icon::Split,
-        A::ShelfToHere { is_move: false } => Icon::Copy,
-        A::ShelfToHere { is_move: true } => Icon::Cut,
+        A::OpenBeside(_) | A::SplitTab(..) | A::SplitAndMove(_) | A::Unsplit(_) => Icon::Split,
+        A::MoveTab(..) => Icon::ArrowRight,
+        A::OpenInNewWindow(_) | A::TabInNewWindow { .. } | A::GroupInNewWindow { .. } => {
+            Icon::External
+        }
+        A::TransferToGroup { is_move: true, .. } | A::ShelfToHere { is_move: true } => Icon::Cut,
+        A::TransferToGroup { is_move: false, .. } | A::ShelfToHere { is_move: false } => Icon::Copy,
         A::WindowMinimize => Icon::WinMin,
         A::WindowMaximize => Icon::WinMax,
         A::WindowRestore => Icon::WinRestore,
@@ -328,7 +353,7 @@ const fn menu_glyph(action: &SidebarAction) -> Option<Icon> {
         A::ShowSection(_, false)
         | A::ToggleFollow(false)
         | A::CloseOtherTabs(_)
-        | A::CloseAllTabs => return None,
+        | A::CloseAllTabs(_) => return None,
     })
 }
 
@@ -377,6 +402,8 @@ const fn menu_group(action: &SidebarAction) -> u8 {
     use SidebarAction as A;
     match action {
         A::OpenInNewTab(_)
+        | A::OpenBeside(_)
+        | A::OpenInNewWindow(_)
         | A::OpenRecycleInNewTab
         | A::OpenFile(_)
         | A::RevealFile(_)
@@ -398,8 +425,16 @@ const fn menu_group(action: &SidebarAction) -> u8 {
         | A::MapDrive => 2,
         A::OpenTerminal(_) | A::OpenInExplorer(_) | A::CopyPath(_) | A::Properties(..) => 3,
         A::TogglePinTab(_) | A::DuplicateTab(_) => 4,
-        A::CloseTab(_) | A::CloseOtherTabs(_) | A::CloseAllTabs | A::ReopenClosedTab => 5,
-        A::Unsplit(_) | A::CloseSide(_) => 6,
+        A::CloseTab(_) | A::CloseOtherTabs(_) | A::CloseAllTabs(_) | A::ReopenClosedTab => 5,
+        A::SplitTab(..)
+        | A::SplitAndMove(_)
+        | A::MoveTab(..)
+        | A::Unsplit(_)
+        | A::CloseSide(_)
+        | A::TabInNewWindow { .. }
+        | A::CloseGroup(_)
+        | A::GroupInNewWindow { .. }
+        | A::TransferToGroup { .. } => 6,
         A::WindowMinimize | A::WindowMaximize | A::WindowRestore | A::WindowClose => 7,
         A::OpenSettings => 8,
         A::ShelfToHere { .. } => 9,
@@ -856,6 +891,7 @@ impl TabRow {
 #[derive(Clone, Default)]
 pub(super) struct TabsSnapshot {
     pub(super) rows: Vec<TabRow>,
+    pub(super) groups: Vec<(super::groups::GroupId, Vec<usize>)>,
     /// The active tab.
     pub(super) active: usize,
     /// The tab being dragged (`TabDrag::tab`).
@@ -869,6 +905,7 @@ pub(super) struct TabsSnapshot {
 impl PartialEq for TabsSnapshot {
     fn eq(&self, other: &Self) -> bool {
         self.rows == other.rows
+            && self.groups == other.groups
             && self.active == other.active
             && self.dragged == other.dragged
             && Rc::ptr_eq(&self.reorder, &other.reorder)
@@ -1130,6 +1167,21 @@ impl Sidebar {
     /// switched to with keys), and again when the list changes height. Only as far as needed: a
     /// tab already in view stays where it is. Uses last frame's layout, like the tab strip on top.
     pub(super) fn reveal_tab(&self, active: usize) {
+        let groups = &self.props.tabs.groups;
+        let active = if groups.is_empty() {
+            active
+        } else {
+            let mut start = 0;
+            let mut row = None;
+            for (_, group) in groups {
+                if let Some(position) = group.iter().position(|&index| index == active) {
+                    row = Some(start + 1 + position);
+                    break;
+                }
+                start += group.len() + 1;
+            }
+            row.unwrap_or(active)
+        };
         let scroll = &self.tabs_scroll;
         let reveal = (active, scroll.bounds().size.height);
         if self.tabs_revealed.get() == Some(reveal) || reveal.1 <= px(0.) {
@@ -2893,6 +2945,8 @@ impl gpui::EventEmitter<SidebarEvent> for Sidebar {}
 pub(super) struct SidebarMenu {
     position: Point<Pixels>,
     items: Vec<(SharedString, SidebarAction)>,
+    submenu: Option<usize>,
+    cursor: Option<usize>,
     /// The tabs when it opened: rows name tabs by index, so a tab opened or closed meanwhile
     /// would make them act on the wrong one; the menu closes instead.
     tabs: Vec<u64>,
@@ -3672,6 +3726,23 @@ impl Workspace {
             t!("sidebar.open_in_new_tab"),
             SidebarAction::OpenInNewTab(place.clone()),
         )];
+        let tab = &self.tabs[self.active];
+        if !tab.is_split() || !tab.pinned {
+            items.push(row(
+                if tab.is_split() {
+                    t!("menu.open_in_other_pane")
+                } else {
+                    t!("menu.open_in_split")
+                },
+                SidebarAction::OpenBeside(place.clone()),
+            ));
+        }
+        if !arke_core::remote::is_remote(path) {
+            items.push(row(
+                t!("menu.open_new_window"),
+                SidebarAction::OpenInNewWindow(place.clone()),
+            ));
+        }
 
         // Favorites. "Add" and "Remove" take the same row, so it stays put either way.
         items.push(row(
@@ -4397,6 +4468,8 @@ impl Workspace {
         self.menu = Some(SidebarMenu {
             position,
             items,
+            submenu: None,
+            cursor: None,
             tabs,
             popup: crate::popup::Single::new(),
         });
@@ -4411,6 +4484,39 @@ impl Workspace {
                 .iter()
                 .any(|(_, a)| matches!(a, SidebarAction::HistoryJump { pane: p, .. } if *p == pane))
         })
+    }
+
+    pub(super) fn step_transfer_menu(
+        &mut self,
+        key: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(menu) = self.menu.as_mut().filter(|menu| {
+            matches!(
+                menu.items.first(),
+                Some((_, SidebarAction::TransferToGroup { .. }))
+            )
+        }) else {
+            return false;
+        };
+        let count = menu.items.len();
+        match key {
+            "up" => {
+                menu.cursor = Some(menu.cursor.map_or(count - 1, |at| (at + count - 1) % count));
+            }
+            "down" => menu.cursor = Some(menu.cursor.map_or(0, |at| (at + 1) % count)),
+            "enter" => {
+                if let Some(at) = menu.cursor {
+                    let action = menu.items[at].1.clone();
+                    self.run_sidebar_action(action, window, cx);
+                }
+                return true;
+            }
+            _ => return false,
+        }
+        Self::refresh_menu_popup(menu, cx);
+        true
     }
 
     /// The labels of the open menu (a tab's, a place's, the back or forward history).
@@ -4540,6 +4646,10 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if let SidebarAction::SplitAndMove(index) = action {
+            self.set_tab_submenu(index, cx);
+            return;
+        }
         self.menu = None;
         match action {
             SidebarAction::ShelfToHere { .. }
@@ -4621,6 +4731,12 @@ impl Workspace {
                 let at = self.tabs.len();
                 self.open_folder_tab(path, at, true, window, cx);
             }
+            SidebarAction::OpenBeside(path) => {
+                self.open_to_side(self.active_group(), path, window, cx);
+            }
+            SidebarAction::OpenInNewWindow(path) => {
+                crate::instance::open_new_window(Some(path));
+            }
             SidebarAction::TogglePin(path) => {
                 let places = Arc::clone(&self.active_view().read(cx).places);
                 let mut went = None;
@@ -4666,7 +4782,17 @@ impl Workspace {
             SidebarAction::CloseTab(ix) => self.close_tab(ix, window, cx),
             SidebarAction::DuplicateTab(ix) => self.duplicate_tab(ix, window, cx),
             SidebarAction::CloseOtherTabs(ix) => self.close_other_tabs(ix, window, cx),
-            SidebarAction::CloseAllTabs => self.close_all_tabs(window, cx),
+            SidebarAction::CloseAllTabs(index) => {
+                if self.groups.layout.is_split() {
+                    if let Some(tab) = self.tabs.get(index) {
+                        let group = tab.group;
+                        self.close_unpinned_except(None, Some(group), window, cx);
+                    }
+                } else {
+                    self.close_all_tabs(window, cx);
+                }
+            }
+            SidebarAction::SplitAndMove(_) => {}
             SidebarAction::TogglePinTab(ix) => self.toggle_pin(ix, cx),
             SidebarAction::ReopenClosedTab => {
                 self.reopen_closed_tab(&super::ReopenClosedTab, window, cx);
@@ -4674,6 +4800,36 @@ impl Workspace {
             SidebarAction::Unsplit(ix) => {
                 let keep = self.tabs.get(ix).map_or(0, |t| t.active_pane);
                 self.unsplit(ix, keep, window, cx);
+            }
+            SidebarAction::SplitTab(ix, direction) => {
+                self.split_group_tab(ix, direction, window, cx);
+            }
+            SidebarAction::MoveTab(ix, direction) => {
+                self.move_group_tab(ix, direction, window, cx);
+            }
+            SidebarAction::CloseGroup(group) => self.close_group(group, window, cx),
+            SidebarAction::GroupInNewWindow { group, move_tabs } => {
+                self.group_in_new_window(group, move_tabs, window, cx);
+            }
+            SidebarAction::TransferToGroup {
+                source,
+                group,
+                path,
+                is_move,
+            } => {
+                if self.group_path(group, cx).as_ref() == Some(&path)
+                    && let Some(view) = self
+                        .tabs
+                        .iter()
+                        .flat_map(|tab| &tab.panes)
+                        .find(|pane| pane.view.entity_id() == source)
+                        .map(|pane| pane.view.clone())
+                {
+                    view.update(cx, |view, cx| view.transfer_selection(path, is_move, cx));
+                }
+            }
+            SidebarAction::TabInNewWindow { index, move_tab } => {
+                self.tab_in_new_window(index, move_tab, window, cx);
             }
             SidebarAction::CloseSide(ix) => self.close_side(ix, window, cx),
             SidebarAction::MapDrive => {
@@ -4933,10 +5089,6 @@ impl Workspace {
 
     /// The tab, sidebar or history menu's panel, drawn in its own window. It looks like the file
     /// list's menu: an icon on each row, the key on the right, lines between groups of rows.
-    #[expect(
-        clippy::too_many_lines,
-        reason = "one row builder, shared by every sidebar menu"
-    )]
     fn sidebar_menu_panel(
         &mut self,
         max_h: Pixels,
@@ -4944,10 +5096,39 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let menu = self.menu.as_ref()?;
-        let owner = menu.popup.owner();
-        let mut rows: Vec<AnyElement> = Vec::with_capacity(menu.items.len() * 2);
-        for (ix, (label, action)) in menu.items.iter().enumerate() {
-            if line_before(&menu.items, ix) {
+        let submenu = menu.submenu.map(|index| self.tab_direction_menu(index));
+        Some(
+            div()
+                .flex()
+                .items_start()
+                .child(self.sidebar_menu_contents(
+                    &menu.items,
+                    menu.popup.owner(),
+                    menu.cursor,
+                    max_h,
+                    cx,
+                ))
+                .children(submenu.map(|items| {
+                    div().id("tab-direction-menu").ml(theme::s_2()).child(
+                        self.sidebar_menu_contents(&items, menu.popup.owner(), None, max_h, cx),
+                    )
+                }))
+                .into_any_element(),
+        )
+    }
+
+    #[expect(clippy::too_many_lines, reason = "shared menu row rendering")]
+    fn sidebar_menu_contents(
+        &self,
+        items: &[SidebarRow],
+        owner: Option<gpui::AnyWindowHandle>,
+        cursor: Option<usize>,
+        max_h: Pixels,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let mut rows: Vec<AnyElement> = Vec::with_capacity(items.len() * 2);
+        for (ix, (label, action)) in items.iter().enumerate() {
+            if line_before(items, ix) {
                 rows.push(
                     div()
                         .h(px(1.))
@@ -4958,6 +5139,10 @@ impl Workspace {
                 );
             }
             let action = action.clone();
+            let submenu = match action {
+                SidebarAction::SplitAndMove(index) => Some(index),
+                _ => None,
+            };
             let folder = matches!(
                 action,
                 SidebarAction::HistoryJump { .. } | SidebarAction::TimelineStep { .. }
@@ -4990,7 +5175,7 @@ impl Workspace {
             rows.push(
                 div()
                     .id(("sidebar-menu-item", ix))
-                    .a11y_menu_item(label.clone(), true, checked, false)
+                    .a11y_menu_item(label.clone(), true, checked, submenu.is_some())
                     .when_some(
                         shortcut.clone(),
                         gpui::StatefulInteractiveElement::aria_keyshortcuts,
@@ -5003,6 +5188,7 @@ impl Workspace {
                     .gap(theme::s_8())
                     .rounded(theme::r_8())
                     .cursor_pointer()
+                    .when(cursor == Some(ix), |d| d.bg(theme::wash()))
                     .hover(|s| s.bg(theme::wash()))
                     .child(mark)
                     .child(
@@ -5032,6 +5218,23 @@ impl Workspace {
                                 .child(s),
                         )
                     })
+                    .when_some(submenu, |d, index| {
+                        d.child(
+                            svg()
+                                .path(Icon::ChevronRight.path())
+                                .size(theme::icon_sm())
+                                .flex_none(),
+                        )
+                        .on_hover(crate::popup::listener_in(
+                            owner,
+                            cx,
+                            move |this, hovered: &bool, _, cx| {
+                                if *hovered {
+                                    this.set_tab_submenu(index, cx);
+                                }
+                            },
+                        ))
+                    })
                     .on_click(crate::popup::listener_in(
                         owner,
                         cx,
@@ -5046,8 +5249,7 @@ impl Workspace {
                     .into_any_element(),
             );
         }
-        Some(
-            div()
+        div()
                 .id("sidebar-menu")
                 .role(gpui::Role::Menu)
                 .occlude()
@@ -5065,12 +5267,47 @@ impl Workspace {
                 .children(rows)
                 // Like the list's context menu: fades in, again for each new menu.
                 .with_animation(
-                    gpui::ElementId::Name(format!("sidebar-menu-{:?}", menu.position).into()),
+                    "sidebar-menu-enter",
                     crate::motion::menu_enter(),
                     crate::motion::fade_in,
                 )
-                .into_any_element(),
-        )
+                .into_any_element()
+    }
+
+    fn set_tab_submenu(&mut self, index: usize, cx: &mut Context<Self>) {
+        if let Some(menu) = self.menu.as_mut()
+            && menu.submenu != Some(index)
+        {
+            menu.submenu = Some(index);
+            Self::refresh_menu_popup(menu, cx);
+        }
+    }
+
+    fn refresh_menu_popup(menu: &SidebarMenu, cx: &mut Context<Self>) {
+        if let Some(popup) = menu.popup.window() {
+            cx.defer(move |cx| {
+                let _ = popup.update(cx, |_, window, _| window.refresh());
+            });
+        }
+    }
+
+    fn tab_direction_menu(&self, index: usize) -> Vec<SidebarRow> {
+        let mut items = Vec::new();
+        if self.groups.layout.groups().len() < super::groups::MAX_GROUPS {
+            items.extend(super::groups::DIRECTIONS.map(|direction| {
+                row(
+                    direction.split_label(),
+                    SidebarAction::SplitTab(index, direction),
+                )
+            }));
+        }
+        items.extend(super::groups::DIRECTIONS.map(|direction| {
+            row(
+                direction.move_label(),
+                SidebarAction::MoveTab(index, direction),
+            )
+        }));
+        items
     }
 
     /// Right click on the draggable title bar area: Arke's window menu instead of the Windows system menu.
@@ -5105,6 +5342,7 @@ impl Workspace {
 
     // --- Tabs ---
 
+    #[expect(clippy::too_many_lines, reason = "menu sections in display order")]
     pub(super) fn tab_menu(&self, ix: usize, cx: &App) -> Vec<(SharedString, SidebarAction)> {
         let pinned = self.tabs.get(ix).is_some_and(|t| t.pinned);
         let split = self.tabs.get(ix).is_some_and(Tab::is_split);
@@ -5147,6 +5385,7 @@ impl Workspace {
                 SidebarAction::DuplicateTab(ix),
             ),
         ];
+        let folder_tab = folder.is_some();
         items.extend(folder);
         // Its key (Ctrl+W) is on the right of the row (`menu_shortcut`).
         items.push(row(t!("sidebar.close_tab"), SidebarAction::CloseTab(ix)));
@@ -5155,17 +5394,22 @@ impl Workspace {
             .tabs
             .iter()
             .enumerate()
-            .any(|(i, t)| i != ix && !t.pinned);
+            .any(|(i, t)| i != ix && !t.pinned && t.group == self.tabs[ix].group);
         if others {
             items.push((
                 t!("sidebar.close_other_tabs").to_string().into(),
                 SidebarAction::CloseOtherTabs(ix),
             ));
         }
-        if self.tabs.iter().any(|t| !t.pinned) && self.tabs.len() > 1 {
+        if self
+            .tabs
+            .iter()
+            .any(|t| !t.pinned && t.group == self.tabs[ix].group)
+            && self.tabs.len() > 1
+        {
             items.push((
                 t!("sidebar.close_all_tabs").to_string().into(),
-                SidebarAction::CloseAllTabs,
+                SidebarAction::CloseAllTabs(ix),
             ));
         }
         if !self.closed.is_empty() {
@@ -5183,6 +5427,33 @@ impl Workspace {
                 t!("sidebar.close_side").to_string().into(),
                 SidebarAction::CloseSide(ix),
             ));
+        } else if folder_tab {
+            if self.groups.layout.groups().len() < super::groups::MAX_GROUPS {
+                let right = super::groups::Direction::Right;
+                items.push(row(right.split_label(), SidebarAction::SplitTab(ix, right)));
+            }
+            items.push(row(
+                t!("groups.split_move"),
+                SidebarAction::SplitAndMove(ix),
+            ));
+        }
+        if folder_tab && self.can_open_tab_in_new_window(ix, cx) {
+            items.extend([
+                row(
+                    t!("sidebar.move_tab_to_new_window"),
+                    SidebarAction::TabInNewWindow {
+                        index: ix,
+                        move_tab: true,
+                    },
+                ),
+                row(
+                    t!("sidebar.copy_tab_to_new_window"),
+                    SidebarAction::TabInNewWindow {
+                        index: ix,
+                        move_tab: false,
+                    },
+                ),
+            ]);
         }
         items
     }
@@ -5272,6 +5543,24 @@ impl Workspace {
         }
         let tabs = TabsSnapshot {
             rows,
+            groups: if self.groups.layout.is_split() {
+                self.groups
+                    .layout
+                    .groups()
+                    .into_iter()
+                    .map(|group| {
+                        let tabs = self
+                            .tabs
+                            .iter()
+                            .enumerate()
+                            .filter_map(|(index, tab)| (tab.group == group).then_some(index))
+                            .collect();
+                        (group, tabs)
+                    })
+                    .collect()
+            } else {
+                Vec::new()
+            },
             active: self.active,
             dragged: self.tab_drag.tab,
             reorder: Rc::clone(&self.tab_drag.tabs),
@@ -5663,10 +5952,34 @@ impl Sidebar {
             let tabs = &self.props.tabs;
             let active = tabs.rows.get(tabs.active).map(|t| t.id);
             self.tabs_glide.target(active.as_ref());
-            let rows: Vec<AnyElement> = (0..tabs.rows.len())
-                .map(|ix| self.render_tab(ix, false, cx))
-                .collect();
-            let tab_count = rows.len();
+            let mut rows = Vec::new();
+            if tabs.groups.is_empty() {
+                rows.extend((0..tabs.rows.len()).map(|ix| self.render_tab(ix, false, cx)));
+            } else {
+                for (index, (group, tabs)) in tabs.groups.iter().enumerate() {
+                    let Some(&first) = tabs.first() else {
+                        continue;
+                    };
+                    let title = SharedString::from(t!("groups.title", n = index + 1).into_owned());
+                    rows.push(
+                        Workspace::group_drag_handle(
+                            self.workspace.clone(),
+                            *group,
+                            first,
+                            title.clone(),
+                        )
+                        .debug_selector(|| format!("sidebar-tab-group-{group}"))
+                        .px(theme::s_8())
+                        .pt(theme::s_4())
+                        .text_size(theme::fs_12())
+                        .text_color(theme::text_muted())
+                        .child(title)
+                        .into_any_element(),
+                    );
+                    rows.extend(tabs.iter().map(|&ix| self.render_tab(ix, false, cx)));
+                }
+            }
+            let tab_count = tabs.rows.len();
             self.reveal_tab(tabs.active);
             sidebar.child(
                 scrolling_over(
@@ -5856,26 +6169,42 @@ impl Sidebar {
     /// One tab, in the sidebar's list or on the strip on top (tabs on top: the strip's style,
     /// wider, joined to the paper at the bottom). `strip_close` says the strip shows its close
     /// button (it is the active tab, or under the pointer).
-    #[expect(
-        clippy::too_many_lines,
-        reason = "one tab's look, drag and menu together"
-    )]
     pub(super) fn render_tab(
         &self,
         ix: usize,
         strip_close: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        self.render_tab_row(ix, strip_close, Workspace::horizontal_tabs(cx), None, cx)
+    }
+
+    pub(super) fn render_tab_in_strip(
+        &self,
+        ix: usize,
+        active: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        self.render_tab_row(ix, active, true, Some(active), cx)
+    }
+
+    #[expect(clippy::too_many_lines, reason = "shared tab layout and interaction")]
+    fn render_tab_row(
+        &self,
+        ix: usize,
+        strip_close: bool,
+        horizontal: bool,
+        group_active: Option<bool>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let tabs = &self.props.tabs;
         let Some(tab) = tabs.rows.get(ix) else {
             return div().into_any_element();
         };
-        let active = ix == tabs.active;
+        let active = group_active.unwrap_or(ix == tabs.active);
         let split = tab.is_split();
         let group = SharedString::from(format!("tab-{ix}"));
         let titles = tab.titles.clone();
         let close_button = self.tab_close_button(ix);
-        let horizontal = Workspace::horizontal_tabs(cx);
         // Tabs on top: the close button sits over the end of the tab and takes its room from the
         // title only where it shows (the active tab, the one under the pointer), so the other
         // titles keep it (#533). The title doesn't move, its end is cut sooner.

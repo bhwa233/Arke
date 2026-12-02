@@ -121,7 +121,9 @@ ignored.
 }
 ```
 
-- The structure is Arke's own: windows, their tabs, and each tab's panes (two in split view).
+- Each window's `tabs` array includes tabs from every group. A split window also returns
+  `groups` and `layout`. A group's `tabs` and `active` are zero-based indices into the window's
+  `tabs` array. The layout references group IDs and records the direction and ratio of each split.
 - Each level has exactly one `active: true`. `windows` are front to back (Z-order), so the first,
   active window is the one used last.
 - `hwnd` is the window's handle in hex, for sending it `WM_COPYDATA` or activating it.

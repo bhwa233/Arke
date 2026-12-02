@@ -83,12 +83,30 @@ pub(super) struct CompareState {
     _task: Option<Task<()>>,
 }
 
+pub(super) struct GroupComparison {
+    views: [Entity<Explorer>; 2],
+    state: CompareState,
+}
+
 impl Workspace {
     // --- Synchronized browsing ---
 
     /// Turns synchronized browsing on or off. Not in a pinned tab: its panes keep their folders,
     /// so there would be nothing to repeat.
     pub(super) fn toggle_sync(&mut self, tab_ix: usize, cx: &mut Context<Self>) {
+        if self.groups.layout.is_split() {
+            if let Some(pair) = self.group_pair()
+                && pair.iter().all(|&index| !self.tabs[index].pinned)
+            {
+                self.groups.synced = !self.groups.synced;
+                for index in pair {
+                    let pane = &mut self.tabs[index].panes[0];
+                    pane.last = pane.view.read(cx).current_path().map(Path::to_path_buf);
+                }
+                cx.notify();
+            }
+            return;
+        }
         if let Some(tab) = self
             .tabs
             .get_mut(tab_ix)
@@ -132,6 +150,22 @@ impl Workspace {
             // A refresh: the comparison picks the new listing up by itself.
             return;
         }
+        if self.groups.layout.is_split() {
+            if self.group_pair().is_some_and(|pair| pair.contains(&tab_ix)) {
+                self.stop_group_compare(cx);
+            }
+            if self.groups.synced
+                && self.active == tab_ix
+                && let Some(pair) = self.group_pair()
+                && let Some(other) = pair.into_iter().find(|&index| index != tab_ix)
+                && !self.tabs[tab_ix].pinned
+                && !self.tabs[other].pinned
+                && let Some(step) = old.and_then(|old| path_move(&old, path))
+            {
+                self.repeat_navigation(self.tabs[other].view().clone(), step, cx);
+            }
+            return;
+        }
         if tab.compare.take().is_some() {
             for pane in &tab.panes {
                 pane.view.update(cx, |e, cx| e.set_compare(None, cx));
@@ -145,6 +179,10 @@ impl Workspace {
             return;
         };
         let other = tab.panes[1 - pane_ix.min(1)].view.clone();
+        self.repeat_navigation(other, step, cx);
+    }
+
+    fn repeat_navigation(&self, other: Entity<Explorer>, step: PathMove, cx: &mut Context<Self>) {
         let Some(base) = other.read(cx).current_path().map(Path::to_path_buf) else {
             return;
         };
@@ -177,6 +215,26 @@ impl Workspace {
     // --- Compare folders ---
 
     pub(super) fn toggle_compare(&mut self, tab_ix: usize, cx: &mut Context<Self>) {
+        if self.groups.layout.is_split() {
+            if self.groups.compare.is_some() {
+                self.stop_group_compare(cx);
+            } else if let Some(pair) = self.group_pair()
+                && pair.iter().all(|&index| {
+                    self.page_icon(self.tabs[index].view().entity_id())
+                        .is_none()
+                })
+            {
+                self.groups.compare = Some(GroupComparison {
+                    views: pair.map(|index| self.tabs[index].view().clone()),
+                    state: CompareState {
+                        seen: None,
+                        _task: None,
+                    },
+                });
+            }
+            cx.notify();
+            return;
+        }
         let Some(tab) = self.tabs.get_mut(tab_ix).filter(|t| t.is_split()) else {
             return;
         };
@@ -194,6 +252,12 @@ impl Workspace {
     }
 
     pub(super) fn select_differences(&mut self, tab_ix: usize, cx: &mut Context<Self>) {
+        if let Some(comparison) = &self.groups.compare {
+            for view in &comparison.views {
+                view.update(cx, Explorer::select_compared);
+            }
+            return;
+        }
         let Some(tab) = self.tabs.get(tab_ix).filter(|t| t.compare.is_some()) else {
             return;
         };
@@ -205,6 +269,10 @@ impl Workspace {
     /// Before paint: (re)runs the active tab's comparison once both listings are complete and
     /// whenever either changes. The work happens on a background thread.
     pub(super) fn refresh_compare(&mut self, cx: &mut Context<Self>) {
+        if self.groups.layout.is_split() || self.groups.compare.is_some() {
+            self.refresh_group_compare(cx);
+            return;
+        }
         let Some(tab) = self.tabs.get(self.active) else {
             return;
         };
@@ -256,6 +324,80 @@ impl Workspace {
         });
     }
 
+    fn group_pair(&self) -> Option<[usize; 2]> {
+        let groups = self.groups.layout.groups();
+        let [left, right] = groups.as_slice() else {
+            return None;
+        };
+        Some([self.group_tab(*left)?, self.group_tab(*right)?])
+    }
+
+    fn stop_group_compare(&mut self, cx: &mut Context<Self>) {
+        if let Some(comparison) = self.groups.compare.take() {
+            for view in comparison.views {
+                view.update(cx, |e, cx| e.set_compare(None, cx));
+            }
+        }
+    }
+
+    fn refresh_group_compare(&mut self, cx: &mut Context<Self>) {
+        let Some(comparison) = &self.groups.compare else {
+            return;
+        };
+        if !self.group_pair().is_some_and(|pair| {
+            pair.into_iter()
+                .zip(&comparison.views)
+                .all(|(index, view)| {
+                    self.tabs[index].view() == view && self.page_icon(view.entity_id()).is_none()
+                })
+        }) {
+            self.stop_group_compare(cx);
+            return;
+        }
+        let listing = |view: &Entity<Explorer>| {
+            view.read(cx)
+                .model
+                .as_ref()
+                .filter(|model| model.complete)
+                .map(|model| {
+                    (
+                        (model.generation, model.version),
+                        Arc::clone(&model.entries),
+                    )
+                })
+        };
+        let [Some((left_key, left)), Some((right_key, right))] =
+            comparison.views.each_ref().map(listing)
+        else {
+            return;
+        };
+        let key = [left_key, right_key];
+        if comparison.state.seen == Some(key) {
+            return;
+        }
+        let views = comparison.views.clone();
+        let work = cx
+            .background_executor()
+            .spawn(async move { arke_core::compare::compare(&left, &right) });
+        let task = cx.spawn(async move |this, cx| {
+            let result = work.await;
+            let _ = this.update(cx, |this, cx| {
+                if this.groups.compare.as_ref().is_some_and(|current| {
+                    current.state.seen == Some(key) && current.views == views
+                }) {
+                    views[0].update(cx, |e, cx| e.set_compare(Some(Arc::new(result.left)), cx));
+                    views[1].update(cx, |e, cx| e.set_compare(Some(Arc::new(result.right)), cx));
+                }
+            });
+        });
+        if let Some(comparison) = &mut self.groups.compare {
+            comparison.state = CompareState {
+                seen: Some(key),
+                _task: Some(task),
+            };
+        }
+    }
+
     // --- Saved workspaces ---
 
     /// Opens the Workspaces panel: save the open tabs, open, rename or delete saved ones.
@@ -264,7 +406,7 @@ impl Workspace {
             return;
         }
         let snapshot = self.session_snapshot(cx);
-        let panel = cx.new(|cx| WorkspacesPanel::new(snapshot.tabs, snapshot.active, window, cx));
+        let panel = cx.new(|cx| WorkspacesPanel::new(snapshot, window, cx));
         let events = cx.subscribe_in(&panel, window, |this, panel, event, window, cx| {
             if let PanelEvent::Renamed { from, to } = event {
                 // The panel stays open; the name shown beside the tabs follows.
@@ -342,6 +484,14 @@ impl Workspace {
         let Some(saved) = saved.filter(|w| !w.tabs.is_empty()) else {
             return;
         };
+        let name = saved.name;
+        let mut saved = crate::settings::Session {
+            tabs: saved.tabs,
+            active: saved.active,
+            groups: saved.groups,
+            workspace: None,
+        };
+        saved.migrate_groups();
         let replaced: Vec<u64> = self
             .tabs
             .iter()
@@ -357,6 +507,7 @@ impl Workspace {
         let mut active = None;
         let mut first = None;
         let mut opened = Vec::with_capacity(saved.tabs.len());
+        let mut group_tabs = vec![None; saved.tabs.len()];
         for (ix, tab) in saved.tabs.iter().enumerate() {
             // The same folders in another spelling (`C:\Work` and `c:\work\`) are the same tab.
             let already = tab
@@ -379,6 +530,7 @@ impl Workspace {
             };
             first.get_or_insert(id);
             opened.push(id);
+            group_tabs[ix] = Some(id);
             if ix == saved.active {
                 active = Some(id);
             }
@@ -390,11 +542,9 @@ impl Workspace {
                 self.tabs.remove(ix);
             }
         }
+        self.restore_groups(saved.groups.as_ref(), &group_tabs);
         self.keep_pins_first();
-        self.saved.shown = (!opened.is_empty()).then(|| ShownWorkspace {
-            name: saved.name.clone(),
-            tabs: opened,
-        });
+        self.saved.shown = (!opened.is_empty()).then_some(ShownWorkspace { name, tabs: opened });
         let active = active.or(first);
         self.active = self
             .tabs
@@ -579,8 +729,7 @@ pub(crate) enum PanelEvent {
 /// only opening one, and Undo after deleting one, go back to the window.
 pub(crate) struct WorkspacesPanel {
     /// The open tabs when the panel opened (it is modal, so they can't change meanwhile).
-    tabs: Vec<SessionTab>,
-    active: usize,
+    session: crate::settings::Session,
     name: Entity<TextInput>,
     error: Option<SharedString>,
     /// Row being renamed: its current name and the input.
@@ -594,12 +743,7 @@ pub(crate) struct WorkspacesPanel {
 impl EventEmitter<PanelEvent> for WorkspacesPanel {}
 
 impl WorkspacesPanel {
-    fn new(
-        tabs: Vec<SessionTab>,
-        active: usize,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Self {
+    fn new(session: crate::settings::Session, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let name = cx.new(|cx| TextInput::new(t!("workspaces.name_hint").into_owned(), cx));
         // A free name ready to keep or type over.
         let suggested = WorkspaceStore::global(cx)
@@ -623,8 +767,7 @@ impl WorkspacesPanel {
         let store = WorkspaceStore::global(cx);
         let store = cx.observe(&store, |_, _, cx| cx.notify());
         Self {
-            tabs,
-            active,
+            session,
             name,
             error: None,
             renaming: None,
@@ -644,9 +787,8 @@ impl WorkspacesPanel {
 
     fn save(&mut self, cx: &mut Context<Self>) {
         let name = self.name.read(cx).committed_text();
-        let (tabs, active) = (self.tabs.clone(), self.active);
         let result = WorkspaceStore::global(cx).update(cx, |store, cx| {
-            store.update(|w| w.save(&name, tabs, active), cx)
+            store.update(|w| w.save_session(&name, self.session.clone()), cx)
         });
         match result {
             Ok(name) => cx.emit(PanelEvent::Saved(name)),

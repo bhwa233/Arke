@@ -278,7 +278,12 @@ impl Workspace {
         }
         if let Some(page) = self.page_focus(cx) {
             return ((self.home_open() || self.recycle_open()) && page.is_focused(window))
-                .then_some(Stop::List(0));
+                .then_some(self.current_list_stop());
+        }
+        if self.groups.layout.is_split() {
+            return (gpui::Focusable::focus_handle(view, cx).is_focused(window)
+                && !view.list_keeps_tab())
+            .then_some(self.current_list_stop());
         }
         self.tabs[self.active]
             .panes
@@ -298,7 +303,16 @@ impl Workspace {
         } else {
             self.tabs[self.active].panes.len()
         };
-        let mut ring: Vec<Stop> = (0..lists).map(Stop::List).collect();
+        let mut ring: Vec<Stop> = if self.groups.layout.is_split() && !self.settings_open() {
+            self.groups
+                .layout
+                .groups()
+                .into_iter()
+                .map(Stop::Group)
+                .collect()
+        } else {
+            (0..lists).map(Stop::List).collect()
+        };
         if Self::sidebar_takes_keys(cx) {
             ring.push(Stop::Sidebar);
         }
@@ -329,7 +343,8 @@ impl Workspace {
             return false;
         };
         // The Home page's sections are stops of their own.
-        if now == Stop::List(0) && self.home_open() && self.home_tab_section(forward, cx) {
+        if now == self.current_list_stop() && self.home_open() && self.home_tab_section(forward, cx)
+        {
             return true;
         }
         let ring = self.stops(cx);
@@ -350,7 +365,7 @@ impl Workspace {
             self.active_view()
                 .update(cx, |e, cx| e.cancel_path_edit(window, cx));
             let next = if forward {
-                Stop::List(0)
+                self.current_list_stop()
             } else {
                 ring[ring.len() - 1]
             };
@@ -379,6 +394,11 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         match stop {
+            Stop::Group(group) => {
+                if let Some(tab) = self.group_tab(group) {
+                    self.activate(tab, window, cx);
+                }
+            }
             Stop::List(pane) => {
                 if self.home_open() {
                     self.home_enter(forward, cx);
@@ -394,6 +414,14 @@ impl Workspace {
             Stop::Sidebar => self.focus_region(Region::Sidebar, window, cx),
             Stop::PathBar => self.focus_region(Region::PathBar, window, cx),
             Stop::Search => self.focus_region(Region::Search, window, cx),
+        }
+    }
+
+    fn current_list_stop(&self) -> Stop {
+        if self.groups.layout.is_split() {
+            Stop::Group(self.active_group())
+        } else {
+            Stop::List(self.tabs[self.active].active_pane)
         }
     }
 
@@ -584,6 +612,7 @@ impl Workspace {
 enum Stop {
     /// The list of this pane (index in the tab).
     List(usize),
+    Group(super::groups::GroupId),
     Sidebar,
     PathBar,
     /// The pane row: the button the row is on is the stop.
@@ -621,6 +650,7 @@ impl Workspace {
         match self.stop(window, cx) {
             None => "none".to_owned(),
             Some(Stop::List(pane)) => format!("list{pane}"),
+            Some(Stop::Group(group)) => format!("group{group}"),
             Some(Stop::Sidebar) => "sidebar".to_owned(),
             Some(Stop::PathBar) => "path".to_owned(),
             Some(Stop::Toolbar) => {

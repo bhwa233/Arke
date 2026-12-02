@@ -332,8 +332,16 @@ impl Explorer {
             .child(tools)
             .child(preview_button(self.display.preview_pane, cx))
             .child(split_button(
-                self.pane.split,
-                cx.listener(|_, _: &ClickEvent, _, cx| cx.emit(ExplorerEvent::ToggleSplit)),
+                false,
+                cx.listener(|_, event: &ClickEvent, _, cx| {
+                    cx.emit(ExplorerEvent::SplitGroup {
+                        down: event.modifiers().alt,
+                    });
+                }),
+                cx.listener(|_, event: &gpui::MouseDownEvent, _, cx| {
+                    cx.emit(ExplorerEvent::GroupMenu(event.position));
+                    cx.stop_propagation();
+                }),
             ))
     }
 
@@ -3070,6 +3078,7 @@ fn preview_button(on: bool, cx: &mut Context<Explorer>) -> impl IntoElement + us
 fn split_button(
     split: bool,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    on_right: impl Fn(&gpui::MouseDownEvent, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
     let label = if split {
         t!("ctx.split_off")
@@ -3087,6 +3096,7 @@ fn split_button(
     .into_div()
     // One id in both states, so the keyboard stays on it.
     .toolbar_button("toggle-split", on_click)
+    .on_mouse_down(gpui::MouseButton::Right, on_right)
     .tooltip_below(label)
 }
 

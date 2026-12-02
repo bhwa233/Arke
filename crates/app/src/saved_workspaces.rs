@@ -29,6 +29,8 @@ pub(crate) struct SavedWorkspace {
     /// The tab that was active when it was saved.
     #[serde(default)]
     pub(crate) active: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) groups: Option<crate::workspace::groups::SessionGroups>,
 }
 
 /// Why a name can't be used. Display is the localized message shown under the name field.
@@ -97,21 +99,42 @@ impl Workspaces {
 
     /// Saves `tabs` under `name`. An existing workspace of that name (any case) is replaced in
     /// place, keeping its spot in the list. Tabs without a folder are not saved.
+    #[cfg(test)]
     pub(crate) fn save(
         &mut self,
         name: &str,
         tabs: Vec<SessionTab>,
         active: usize,
     ) -> Result<String, NameProblem> {
+        self.save_session(
+            name,
+            crate::settings::Session {
+                tabs,
+                active,
+                ..Default::default()
+            },
+        )
+    }
+
+    pub(crate) fn save_session(
+        &mut self,
+        name: &str,
+        session: crate::settings::Session,
+    ) -> Result<String, NameProblem> {
         let name = clean_name(name);
         if name.is_empty() {
             return Err(NameProblem::Empty);
         }
-        let tabs: Vec<SessionTab> = tabs.into_iter().filter(|t| !t.panes.is_empty()).collect();
+        let tabs: Vec<SessionTab> = session
+            .tabs
+            .into_iter()
+            .filter(|t| !t.panes.is_empty())
+            .collect();
         let saved = SavedWorkspace {
-            active: active.min(tabs.len().saturating_sub(1)),
+            active: session.active.min(tabs.len().saturating_sub(1)),
             name: name.clone(),
             tabs,
+            groups: session.groups,
         };
         match self.list.iter_mut().find(|w| same_name(&w.name, &name)) {
             Some(old) => *old = saved,

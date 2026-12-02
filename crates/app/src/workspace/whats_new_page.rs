@@ -559,7 +559,7 @@ fn star_line() -> AnyElement {
 }
 
 pub(super) struct WhatsNewView {
-    view: Entity<WhatsNewPage>,
+    pub(super) view: Entity<WhatsNewPage>,
     /// Tab that owns the page.
     pub(super) owner: super::pages::Owner,
     _events: Subscription,
@@ -606,13 +606,28 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         let existing = self.pages.whats_new.as_ref().map(|p| p.owner.clone());
-        let (version, _) = build(cx);
-        let view = cx.new(|cx| WhatsNewPage::new(mode, version, cx));
-        let events = cx.subscribe_in(&view, window, Self::on_whats_new_event);
         if !self.go_to_page(existing.as_ref(), window, cx) {
             self.open_page_tab(window, cx);
         }
         let owner = existing.unwrap_or_else(|| self.owner_here(true, cx));
+        self.show_whats_new(mode, owner, window, cx);
+    }
+
+    pub(super) fn show_whats_new_here(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let owner = self.owner_here(false, cx);
+        self.show_whats_new(Mode::Browse, owner, window, cx);
+    }
+
+    fn show_whats_new(
+        &mut self,
+        mode: Mode,
+        owner: super::pages::Owner,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (version, _) = build(cx);
+        let view = cx.new(|cx| WhatsNewPage::new(mode, version, cx));
+        let events = cx.subscribe_in(&view, window, Self::on_whats_new_event);
         self.pages.whats_new = Some(WhatsNewView {
             view,
             owner,

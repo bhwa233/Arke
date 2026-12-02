@@ -32,7 +32,7 @@ pub(crate) struct MovedTab {
     ratio: f32,
     pinned: bool,
     synced: bool,
-    home: bool,
+    page: Option<super::pages::PageKind>,
 }
 
 impl MovedTab {
@@ -51,6 +51,7 @@ pub(super) enum AreaPart {
     ListEnd,
     /// The horizontal tab strip.
     Strip,
+    Group(super::groups::GroupId),
 }
 
 /// Where each tab and the tab area were drawn in the last frame, in window coordinates.
@@ -70,6 +71,13 @@ impl TabLayoutCache {
     /// The tab area: the strip, or the vertical list from its heading to the bottom.
     pub(super) fn area(&self) -> Option<Bounds<Pixels>> {
         self.area.values().copied().reduce(|a, b| a.union(&b))
+    }
+
+    pub(super) fn group_strip_at(&self, at: Point<Pixels>) -> Option<super::groups::GroupId> {
+        self.area.iter().find_map(|(part, area)| match part {
+            AreaPart::Group(group) if area.contains(&at) => Some(*group),
+            _ => None,
+        })
     }
 }
 
@@ -143,6 +151,151 @@ fn torn_window_origin(
 }
 
 impl Workspace {
+    pub(super) fn group_in_new_window(
+        &self,
+        group: super::groups::GroupId,
+        move_tabs: bool,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.transfer_group(
+            group,
+            move_tabs,
+            None,
+            Self::new_tab_window_bounds(window, cx),
+            window,
+            cx,
+        );
+    }
+
+    fn transfer_group(
+        &self,
+        group: super::groups::GroupId,
+        move_tabs: bool,
+        target: Option<(WindowHandle<Self>, Point<Pixels>)>,
+        bounds: Bounds<Pixels>,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        let mut ids = Vec::new();
+        let mut moved = Vec::new();
+        let mut active = 0;
+        for (index, tab) in self
+            .tabs
+            .iter()
+            .enumerate()
+            .filter(|(_, tab)| tab.group == group)
+        {
+            let Some(tab_data) = self.moved_tab(index, cx) else {
+                return;
+            };
+            if Some(index) == self.group_tab(group) {
+                active = moved.len();
+            }
+            ids.push(tab.id);
+            moved.push(tab_data);
+        }
+        if moved.is_empty() {
+            return;
+        }
+        let source = window.window_handle().downcast::<Self>();
+        let services = self.services.clone();
+        cx.defer(move |cx| {
+            let mut moved = moved.into_iter();
+            let (handle, local) = if let Some((handle, local)) = target {
+                (handle, Some(local))
+            } else {
+                let Some(first) = moved.next() else {
+                    return;
+                };
+                let Some(handle) = crate::open_moved_tab_window(cx, &services, first, bounds)
+                else {
+                    return;
+                };
+                (handle, None)
+            };
+            let adopted = handle.update(cx, |ws, window, cx| {
+                let mut ids = Vec::new();
+                if let Some(local) = local {
+                    let group = ws.group_drop_target(local, window);
+                    if let Some(index) = ws.group_tab(group) {
+                        ws.activate(index, window, cx);
+                    }
+                } else {
+                    ids.push(ws.tabs[ws.active].id);
+                }
+                for tab in moved {
+                    ws.adopt_tab(tab, ws.tabs.len(), window, cx);
+                    ids.push(ws.tabs[ws.active].id);
+                }
+                if let Some(index) = ws.tabs.iter().position(|t| t.id == ids[active]) {
+                    ws.activate(index, window, cx);
+                }
+                window.activate_window();
+            });
+            if adopted.is_ok()
+                && move_tabs
+                && let Some(source) = source
+            {
+                let _ = source.update(cx, |ws, window, cx| {
+                    for id in ids {
+                        ws.detach_tab(id, window, cx);
+                    }
+                });
+            }
+        });
+    }
+
+    fn new_tab_window_bounds(window: &Window, cx: &App) -> Bounds<Pixels> {
+        let current = window.bounds();
+        let size = window.window_bounds().get_bounds().size;
+        let display = window.display(cx).map(|display| display.visible_bounds());
+        let origin = torn_window_origin(
+            current.origin + point(px(32.), px(32.)),
+            point(px(0.), px(0.)),
+            size,
+            display,
+        );
+        Bounds::new(origin, size)
+    }
+
+    pub(super) fn can_open_tab_in_new_window(&self, index: usize, cx: &App) -> bool {
+        self.tabs.get(index).is_some_and(|tab| {
+            tab.panes.iter().all(|pane| {
+                self.page_title(pane.view.entity_id()).is_none()
+                    && pane.view.read(cx).display_path().is_some()
+            })
+        })
+    }
+
+    pub(super) fn tab_in_new_window(
+        &self,
+        index: usize,
+        move_tab: bool,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.can_open_tab_in_new_window(index, cx) {
+            return;
+        }
+        let Some(moved) = self.moved_tab(index, cx) else {
+            return;
+        };
+        let id = self.tabs[index].id;
+        let source = window.window_handle().downcast::<Self>();
+        let services = self.services.clone();
+        let bounds = Self::new_tab_window_bounds(window, cx);
+        cx.defer(move |cx| {
+            let opened = crate::open_moved_tab_window(cx, &services, moved, bounds);
+            if opened.is_some()
+                && move_tab
+                && let Some(source) = source
+            {
+                let _ = source.update(cx, |ws, window, cx| ws.detach_tab(id, window, cx));
+            }
+        });
+    }
+
     /// Records where a part of the tab area is drawn (inside it; it must be `relative`).
     pub(super) fn tab_area_recorder(&self, part: AreaPart) -> AnyElement {
         area_recorder(&self.tab_layout, part)
@@ -217,6 +370,12 @@ impl Workspace {
             return;
         };
         cx.notify();
+        if let Some(group) = self.tab_drag.group.take() {
+            let target = self.arke_window_at(screen, window, cx);
+            let bounds = self.torn_window_bounds(screen, window, cx);
+            self.transfer_group(group, true, target, bounds, window, cx);
+            return;
+        }
         let Some(id) = self.tabs.get(from).map(|t| t.id) else {
             return;
         };
@@ -237,6 +396,10 @@ impl Workspace {
             let landed = match (target, bounds) {
                 (Some((handle, local)), _) => handle
                     .update(cx, |ws, window, cx| {
+                        let group = ws.group_drop_target(local, window);
+                        if let Some(index) = ws.group_tab(group) {
+                            ws.activate(index, window, cx);
+                        }
                         let at = ws.drop_index(local, cx);
                         ws.adopt_tab(moved, at, window, cx);
                         window.activate_window();
@@ -324,6 +487,23 @@ impl Workspace {
     /// the end when it isn't over the tabs.
     pub(super) fn drop_index(&self, local: Point<Pixels>, cx: &App) -> usize {
         let layout = self.tab_layout.borrow();
+        if let Some(group) = layout.group_strip_at(local) {
+            let mut last = None;
+            for (index, tab) in self
+                .tabs
+                .iter()
+                .enumerate()
+                .filter(|(_, tab)| tab.group == group)
+            {
+                if layout.slots.get(&tab.id).is_some_and(|area| {
+                    area.top() <= local.y && local.y <= area.bottom() && local.x < area.center().x
+                }) {
+                    return index;
+                }
+                last = Some(index + 1);
+            }
+            return last.unwrap_or(self.tabs.len());
+        }
         if !layout.area().is_some_and(|a| a.contains(&local)) {
             return self.tabs.len();
         }
@@ -341,20 +521,21 @@ impl Workspace {
     /// Tab `ix` as it would move to another window. `None` when no pane shows a folder.
     fn moved_tab(&self, ix: usize, cx: &App) -> Option<MovedTab> {
         let tab = self.tabs.get(ix)?;
-        let panes: Vec<(PathBuf, History)> = tab
+        let panes: Option<Vec<(PathBuf, History)>> = tab
             .panes
             .iter()
-            .filter_map(|p| {
+            .map(|p| {
                 let e = p.view.read(cx);
                 Some((e.display_path()?.to_path_buf(), e.history.clone()))
             })
             .collect();
+        let panes = panes?;
         (!panes.is_empty()).then(|| MovedTab {
             active_pane: tab.active_pane.min(panes.len() - 1),
             ratio: tab.ratio,
             pinned: tab.pinned,
             synced: tab.synced && panes.len() > 1,
-            home: self.tab_has_home(ix),
+            page: self.page_kind(tab.view().entity_id()),
             panes,
         })
     }
@@ -431,11 +612,16 @@ impl Workspace {
         tab.ratio = moved.ratio.clamp(0.2, 0.8);
         tab.synced = moved.synced && tab.is_split();
         self.active = ix;
-        if moved.home {
-            // Its history already holds the page as the place it was left from.
-            self.active_view()
-                .update(cx, |e, _| e.set_page(Some(arke_core::NavPage::Home)));
-            self.open_home_fresh(false, false, window, cx);
+        match moved.page {
+            Some(super::pages::PageKind::Home) => {
+                self.active_view()
+                    .update(cx, |e, _| e.set_page(Some(arke_core::NavPage::Home)));
+                self.open_home_fresh(false, false, window, cx);
+            }
+            Some(super::pages::PageKind::Recycle) => self.show_recycle(false, window, cx),
+            Some(super::pages::PageKind::Settings) => self.show_settings(window, cx),
+            Some(super::pages::PageKind::WhatsNew) => self.show_whats_new_here(window, cx),
+            None => {}
         }
         self.focus_active(window, cx);
         cx.notify();
@@ -451,10 +637,7 @@ impl Workspace {
             window.remove_window();
             return;
         }
-        self.tabs.remove(ix);
-        if self.active > ix || self.active >= self.tabs.len() {
-            self.active = self.active.saturating_sub(1);
-        }
+        self.remove_tab(ix);
         self.focus_active(window, cx);
         cx.notify();
     }
