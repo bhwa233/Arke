@@ -69,6 +69,7 @@ mod sizes;
 mod sort_filter;
 mod sortopts;
 mod status_chip;
+pub(crate) mod tags_view;
 mod toolbar;
 mod top_bar;
 mod tree;
@@ -111,6 +112,7 @@ pub(crate) use view::cells::kind_icon;
 #[cfg(test)]
 pub(crate) use view::cells::{date_cell, location_box};
 pub(crate) use view::toasts::error_toast;
+pub(crate) use view::{active_outline, backdrop_layer};
 
 use crate::bench::Bench;
 use crate::media::MediaStore;
@@ -475,6 +477,13 @@ pub(crate) enum ExplorerEvent {
     TransferToGroup {
         is_move: bool,
     },
+    /// Right-click context menu `+`: open the custom tag popover for these targets.
+    OpenTagPopover {
+        at: gpui::Point<Pixels>,
+        targets: Vec<(PathBuf, bool)>,
+    },
+    /// Active tag view opened, closed, switched, or renamed: sync window/tab title and sidebar.
+    TagViewChanged,
     GroupMenu(gpui::Point<Pixels>),
     SplitGroup {
         down: bool,
@@ -755,6 +764,9 @@ pub(crate) struct Explorer {
     /// pane is as far as the history goes: the folder under it stays loaded. Set when a page
     /// opens or history steps to one, cleared once a folder is opened.
     page: Option<NavPage>,
+    /// Active tag view shown inside this pane (`explorer/tags_view.rs`), reusing Explorer's
+    /// multi-folder list (`search.mode` + `SearchResults`).
+    pub(crate) tag_view: Option<tags_view::TagView>,
     /// Back and forward button states set by the workspace when they follow the timeline
     /// across tabs (`workspace/nav.rs`); `None`: this pane's own history.
     pub(crate) global_nav: Option<(bool, bool)>,
@@ -1077,6 +1089,7 @@ impl Explorer {
         let media = MediaStore::global(&services, cx);
         let settings = SettingsStore::global(cx);
         let folder_views = crate::folder_views::FolderViewStore::global(cx);
+        let tags = crate::tags::TagStore::global(cx);
         let preview =
             cx.new(|cx| preview::PreviewPane::new(services.clone(), events_tx.clone(), cx));
         let mut subscriptions = vec![
@@ -1084,6 +1097,7 @@ impl Explorer {
             cx.observe(&media, |_, _, cx| cx.notify()),
             cx.observe(&settings, Self::on_settings_changed),
             cx.observe(&folder_views, Self::on_folder_views_changed),
+            cx.observe(&tags, |this, _, cx| this.on_tags_changed(cx)),
             cx.subscribe_in(&path_input, window, Self::on_path_event),
             cx.on_blur(&input_focus, window, |this, _window, cx| {
                 if this.path_bar.editing {
@@ -1128,6 +1142,7 @@ impl Explorer {
             pending: None,
             history: History::default(),
             page: None,
+            tag_view: None,
             global_nav: None,
             locked: false,
             sort: defaults.0,

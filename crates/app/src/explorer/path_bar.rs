@@ -990,6 +990,10 @@ impl Explorer {
             }))
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "renders the path field, tag header chip, breadcrumb segments, and autocomplete overlay together"
+    )]
     fn render_path_bar(
         &mut self,
         compact: bool,
@@ -1050,28 +1054,32 @@ impl Explorer {
                 .child(div().flex_1().min_w_0().child(self.path_bar.input.clone()))
                 .into_any_element();
         }
-        // On Home (#479) the bar reads "Home": no folder, so no levels, no trailing › and no
-        // tag; the leading › still lists the drives and places to jump to.
+        // On Home (#479) or a tag view, the bar reads that title: no folder, so no levels, no
+        // trailing › and no search tag; the leading › still lists the drives and places to jump to.
         let on_home = self.path_bar.on_home();
+        let on_tag = !on_home && self.in_tag_view();
+        let non_folder = on_home || on_tag;
         let crumbs = if on_home {
             vec![home_crumb()]
+        } else if let Some(crumb) = self.tag_crumb() {
+            vec![crumb]
         } else {
             self.crumb_elements(compact, window, cx)
         };
         let current_dir = self
             .display_path()
-            .filter(|_| !on_home)
+            .filter(|_| !non_folder)
             .map(Path::to_path_buf);
         let open_menu = self.path_bar.popup.as_ref().map(|p| p.menu);
         // Leading ›: Home, Documents, the drives and network shares (left out while the bar is
         // shrunk).
-        let lead = ((on_home || current_dir.is_some()) && !compact)
+        let lead = ((non_folder || current_dir.is_some()) && !compact)
             .then(|| Self::roots_chevron(open_menu == Some(Menu::Roots), cx));
         // Search results shown in place of the folder: a tag saying so takes the place of the
         // trailing › (#562), as File Explorer's address bar ends in "Search results in …".
         let search_tag = self
             .path_tag()
-            .filter(|_| !on_home)
+            .filter(|_| !non_folder)
             .map(|(label, filter)| path_tag_element(label, filter, cx));
         // Trailing ›: subfolders of the current folder (left out while the bar is shrunk).
         let tail_open = open_menu == Some(Menu::Tail);
@@ -1085,9 +1093,9 @@ impl Explorer {
             .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
                 this.start_edit_path(window, cx);
             }))
-            // Right click: copy address, copy path, edit address, clear history. Not on Home,
-            // which has no address to copy (and the menu is drawn with the pane's list).
-            .when(!on_home, |bar| {
+            // Right click: copy address, copy path, edit address, clear history. Not on Home or a
+            // tag view, which have no folder address to copy.
+            .when(!non_folder, |bar| {
                 bar.on_mouse_down(
                     gpui::MouseButton::Right,
                     cx.listener(|this, e: &gpui::MouseDownEvent, window, cx| {

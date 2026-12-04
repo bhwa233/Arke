@@ -78,6 +78,9 @@ impl Search {
 
 impl Explorer {
     pub(super) fn set_search_mode(&mut self, on: bool, cx: &mut Context<Self>) {
+        if self.in_tag_view() {
+            return;
+        }
         if self.search.mode == on {
             return;
         }
@@ -98,6 +101,10 @@ impl Explorer {
     /// Updates the subfolder search for the current query and folder. Rewalks only when the root or
     /// hidden setting changes.
     pub(super) fn update_search(&mut self, cx: &mut Context<Self>) {
+        if self.in_tag_view() {
+            self.refresh_tag_view(false, cx);
+            return;
+        }
         // A new query starts a new selection.
         self.reset_search_pick();
         if self.search.global {

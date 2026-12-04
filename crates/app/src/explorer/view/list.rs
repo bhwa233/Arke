@@ -97,8 +97,11 @@ impl Explorer {
         )
     }
 
-    /// Screen reader name of the file list: the folder shown, or the search.
+    /// Screen reader name of the file list: the active tag, the folder shown, or the search.
     fn list_a11y_label(&self) -> String {
+        if let Some(title) = self.tag_view_title() {
+            return title.to_string();
+        }
         if self.search.mode {
             return if self.scope() == super::super::scope::Scope::Computer {
                 t!("filter.computer_placeholder").into_owned()
@@ -289,6 +292,20 @@ impl Explorer {
             )
     }
 
+    /// Color tags applied to `entry` in the current folder (O(1), zero allocation when untagged).
+    fn entry_tags(&self, entry: &Entry, cx: &App) -> Vec<(crate::tags::TagColor, String)> {
+        let Some(store) = crate::tags::TagStore::global_ref(cx) else {
+            return Vec::new();
+        };
+        if store.index().is_empty() {
+            return Vec::new();
+        }
+        let Some(dir) = self.current_path() else {
+            return Vec::new();
+        };
+        store.dots_of(&dir.join(&*entry.name))
+    }
+
     /// The name and badges in a Details row's Name column. The compare badge and the cloud glyph
     /// (OneDrive online-only, syncing) are part of this column so they don't push the later
     /// columns out of line. `cloud`: whether the folder is in a sync root, and the item's state.
@@ -304,12 +321,14 @@ impl Explorer {
             Box::new(cx.listener(move |this, _: &gpui::MouseDownEvent, _, _| {
                 this.on_name_pressed(ix);
             }));
+        let dots = self.entry_tags(entry, cx);
+        let tag_dots = crate::tags::render_dots(("tag-dots-row", ix), &dots);
         div()
             .flex_1()
             .min_w_0()
             .flex()
             .items_center()
-            .gap(theme::s_12())
+            .gap(theme::s_8())
             .child(name_cell(
                 entry,
                 rename_input,
@@ -318,6 +337,7 @@ impl Explorer {
                 Some(press),
                 rename_box_h(self.row_height()),
             ))
+            .children(tag_dots)
             .children(super::super::compare::compare_badge(
                 self.compare_mark(&entry.name),
             ))
@@ -571,6 +591,10 @@ impl Explorer {
             .and_then(|frame| video_badge(frame, tile.image, tile.icon, self.measured.ui_scale))
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "lays out tile rows with thumbnails, badges, inline rename, and tag dots in one pass"
+    )]
     pub(in crate::explorer) fn render_tile_rows(
         &mut self,
         rows: Vec<Range<usize>>,
@@ -612,6 +636,15 @@ impl Explorer {
                         let image = images.get(k).cloned().flatten();
                         let play = self.play_mark(entry, image.as_deref(), shares, tile);
                         let label = self.tile_label(ix, entry, rename_input, cx);
+                        let tile_dots = self.entry_tags(entry, cx);
+                        let tag_dots = crate::tags::render_dots(("tag-dots-tile", ix), &tile_dots)
+                            .map(|dots| {
+                                div()
+                                    .absolute()
+                                    .top(theme::s_2())
+                                    .right(theme::s_2())
+                                    .child(dots)
+                            });
                         // Folder compare badge (top-right) and check box (top-left)
                         let badge =
                             super::super::compare::compare_badge(self.compare_mark(&entry.name))
@@ -658,7 +691,8 @@ impl Explorer {
                                         tile.icon,
                                         self.measured.ui_scale,
                                     ))
-                                    .children(play),
+                                    .children(play)
+                                    .children(tag_dots),
                             )
                             .child(label)
                             // Last: GPUI paints in order, so they cover the thumbnail (#746).
@@ -1025,6 +1059,17 @@ impl Explorer {
     ) -> AnyElement {
         let entry = &hit.entry;
         let location = hit_location(base, hit);
+        let hit_tags = crate::tags::TagStore::global_ref(cx)
+            .filter(|s| !s.index().is_empty())
+            .map_or_else(Vec::new, |store| {
+                let full = self
+                    .search
+                    .results
+                    .as_ref()
+                    .map_or_else(|| PathBuf::from(&*hit.rel), |r| r.root.join(&*hit.rel));
+                store.dots_of(&full)
+            });
+        let tag_dots = crate::tags::render_dots(("tag-dots-search", ix), &hit_tags);
         let is_selected = self.hit_selected(ix, hit);
         // As in a folder's rows: no ring when the cursor is the only selected item.
         let is_cursor = cursor == Some(ix) && !(is_selected && self.search_selected_count() <= 1);
@@ -1061,7 +1106,11 @@ impl Explorer {
                             .min_w_0()
                             .flex()
                             .items_center()
-                            .gap(theme::s_12())
+                            .gap(if hit.snippet.is_some() {
+                                theme::s_12()
+                            } else {
+                                theme::s_8()
+                            })
                             .child(
                                 div()
                                     .debug_selector({
@@ -1071,6 +1120,7 @@ impl Explorer {
                                     .when(hit.snippet.is_some(), |d| {
                                         d.flex_none().max_w(crate::theme::scaled_px(240.))
                                     })
+                                    .when(hit.snippet.is_none(), gpui::Styled::flex_1)
                                     .min_w_0()
                                     .truncate()
                                     .child(SharedString::from(Arc::clone(&entry.name))),
@@ -1083,7 +1133,8 @@ impl Explorer {
                                     .text_size(theme::fs_12())
                                     .text_color(theme::text_muted())
                                     .child(SharedString::from(line))
-                            })),
+                            }))
+                            .children(tag_dots),
                     ),
             )
             .child(Self::location_cell(ix, &hit.rel, location, cx))
@@ -1143,9 +1194,15 @@ impl Explorer {
         }
         if self.search.mode {
             match &self.search.results {
-                _ if self.nothing_to_search() => message(self.search_prompt().into()),
+                _ if !self.in_tag_view() && self.nothing_to_search() => {
+                    message(self.search_prompt().into())
+                }
                 Some(r) if r.hits.is_empty() && !r.searching => {
-                    self.no_match_state(t!("list.no_match").into_owned(), None, cx)
+                    if self.in_tag_view() {
+                        self.tag_empty_state(cx)
+                    } else {
+                        self.no_match_state(t!("list.no_match").into_owned(), None, cx)
+                    }
                 }
                 Some(_) => {
                     let list = uniform_list(

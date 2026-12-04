@@ -434,6 +434,12 @@ scaled!(icon_lg, 20.);
 // Icons.
 scaled!(icon, 16.);
 scaled!(icon_sm, 12.);
+// File tag color dots (list/grid rows, sidebar/path rows, context menu & popover swatches).
+scaled!(tag_dot, 10.);
+scaled!(tag_dot_lg, 12.);
+scaled!(tag_swatch, 18.);
+scaled!(tag_swatch_hit, 24.);
+scaled!(tag_popover_w, 296.);
 
 // --- Radii: outer - padding = inner ---
 
@@ -1545,6 +1551,55 @@ pub const fn diff_wash(color: Rgba) -> Rgba {
 /// Cloud file waiting for or in the middle of a transfer (status icon, paired with its tooltip).
 pub fn syncing() -> Rgba {
     text_muted()
+}
+
+// --- Semantic: file color tags ---
+// Eight Finder/macOS-style tag colors (Red/Pink, Orange, Yellow, Green, Cyan, Blue, Purple, Gray),
+// tuned per theme so each dot reads crisply against both light and dark paper.
+
+const TAG_LIGHT: [Rgba; 8] = [
+    hex(0xe5486e), // Red / Pink
+    hex(0xe67e22), // Orange
+    hex(0xd4a017), // Yellow
+    hex(0x3da854), // Green
+    hex(0x1b9fd6), // Cyan
+    hex(0x3b7be0), // Blue
+    hex(0x6f58d9), // Purple
+    hex(0x7c8d9e), // Gray
+];
+
+const TAG_DARK: [Rgba; 8] = [
+    hex(0xf45d85), // Red / Pink
+    hex(0xe89331), // Orange
+    hex(0xe5b822), // Yellow
+    hex(0x65c458), // Green
+    hex(0x39a8dc), // Cyan
+    hex(0x5b92e5), // Blue
+    hex(0x7274e0), // Purple
+    hex(0x889fae), // Gray
+];
+
+/// Color of one of the eight file tag dots (`0..8`: red, orange, yellow, green, cyan, blue,
+/// purple, gray).
+pub fn tag_color(index: usize) -> Rgba {
+    let table = if is_dark() { &TAG_DARK } else { &TAG_LIGHT };
+    table[index.min(table.len() - 1)]
+}
+
+/// Subtle tinted pill fill behind an active tag filter or badge.
+pub const fn tag_wash(color: Rgba) -> Rgba {
+    alpha(color, 0.16)
+}
+
+/// Crisp check mark or ring drawn over a filled tag color dot.
+pub fn on_tag(color: Rgba) -> Rgba {
+    let white = hex(0xffffff);
+    let dark = hex(0x141414);
+    if contrast(white, color) >= contrast(dark, color) {
+        white
+    } else {
+        dark
+    }
 }
 
 // --- Semantic: control states ---

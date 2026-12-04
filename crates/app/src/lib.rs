@@ -111,6 +111,8 @@ mod shelf;
 mod shell;
 mod shell_host;
 mod spring;
+mod tag_popover;
+mod tags;
 mod thumb_host;
 mod touch_hold;
 mod tray;
@@ -469,6 +471,15 @@ fn app_main(mut args: Args) {
                 None
             } else {
                 shelf::default_path()
+            },
+            cx,
+        );
+        // Color tags, next to the settings file; benchmarks keep them in memory only
+        tags::TagStore::init(
+            if bench.is_some() {
+                None
+            } else {
+                tags::default_path()
             },
             cx,
         );

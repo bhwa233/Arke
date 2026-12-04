@@ -140,7 +140,8 @@ impl Workspace {
         let reserve = self
             .shared_preview
             .map_or(px(0.), crate::explorer::SharedPreview::reserve);
-        let width = window.viewport_size().width - theme::sidebar_width() - reserve;
+        let width =
+            window.viewport_size().width - theme::sidebar_width() - theme::paper_gap() - reserve;
         let ratio = (x - theme::sidebar_width()) / width;
         let min = (pane_min() / width).min(0.5);
         self.tabs[self.active].ratio = ratio.clamp(min, 1. - min);
@@ -175,25 +176,30 @@ impl Workspace {
                 .child(tab.panes[0].view.clone())
                 .into_any_element();
         }
-        // Zero-width divider; the hit area extends left into the gap between the two papers,
-        // centered on it.
+        // Flush hairline divider inside the unified paper: 1 px resting line with an 8 px hit
+        // area centered on it that lights up to 2 px on hover/drag.
         let gap = theme::paper_gap();
+        let hairline = div()
+            .absolute()
+            .top_0()
+            .bottom_0()
+            .left_0()
+            .w(px(1.))
+            .bg(theme::line());
         let hit = div()
             .absolute()
             .top_0()
-            .bottom(gap)
-            .left(-gap / 2. - theme::s_6())
-            .w(theme::s_12())
-            .flex()
-            .items_center()
-            .justify_center();
-        let pill = div()
-            .w(crate::theme::scaled_px(3.))
-            .h(theme::s_32() + theme::s_8())
-            .rounded(theme::R_FULL)
-            .bg(theme::line_strong());
+            .bottom_0()
+            .left(-theme::s_4())
+            .w(theme::s_8())
+            .occlude();
+        let line = div()
+            .absolute()
+            .top_0()
+            .bottom_0()
+            .left(theme::s_4() - px(1.))
+            .w(px(2.));
         let handle = Splitter::new("pane-gutter", gpui::CursorStyle::ResizeColumn)
-            .round(true)
             .dragging(self.dividers.panes)
             .on_start(cx.listener(|this, _: &MouseDownEvent, _, cx| {
                 this.dividers.panes = true;
@@ -212,13 +218,21 @@ impl Workspace {
                     cx.notify();
                 }
             }))
-            .render(hit, pill);
-        let gutter = div().relative().w(px(0.)).h_full().child(handle);
+            .render(hit, line);
         // The divider's ratio applies to what the shared preview leaves. The right pane's box runs
         // on under the preview, and the preview sits on top of it.
         let reserve = self
             .shared_preview
             .map_or(px(0.), crate::explorer::SharedPreview::reserve);
+        let left_w = (self.panes_width_hint() - gap - reserve).max(px(0.)) * tab.ratio;
+        let gutter = div()
+            .absolute()
+            .top_0()
+            .bottom_0()
+            .left(left_w)
+            .w(px(0.))
+            .child(hairline)
+            .child(handle);
         let shared = self.shared_preview.and_then(|shared| {
             let host = tab.view().clone();
             let preview = host.update(cx, |e, cx| e.render_shared_preview(window, cx))?;
@@ -226,8 +240,8 @@ impl Workspace {
                 div()
                     .absolute()
                     .top_0()
-                    .bottom(gap)
-                    .right(gap)
+                    .bottom_0()
+                    .right_0()
                     .w(shared.width)
                     .child(preview),
             )
@@ -237,16 +251,22 @@ impl Workspace {
             .flex()
             .flex_1()
             .min_h_0()
-            .w_full()
+            .mr(gap)
+            .mb(gap)
+            .rounded(theme::r_paper())
+            .bg(theme::paper())
+            .shadow(theme::elev_2())
+            .overflow_hidden()
+            .children(crate::explorer::backdrop_layer())
             .child(
                 div()
                     .h_full()
-                    .w((self.panes_width_hint() - reserve) * tab.ratio)
+                    .w(left_w)
                     .flex_none()
                     .child(tab.panes[0].view.clone()),
             )
-            .child(gutter)
             .child(self.render_split_right(tab, window))
+            .child(gutter)
             .children(shared)
             .into_any_element()
     }

@@ -2640,6 +2640,34 @@ impl Explorer {
         self.refresh_disk_space();
         // Shelf items may have been moved or deleted.
         self.recheck_shelf(cx);
+        // Keep color tags attached across renames and recheck missing items.
+        if result.is_ok()
+            && let Some(op) = follow.op.as_deref()
+        {
+            match op {
+                FileOp::Rename { path, new_name } => {
+                    if let Some(parent) = path.parent() {
+                        let to = parent.join(new_name);
+                        crate::tags::TagStore::global(cx)
+                            .update(cx, |s, cx| s.rename_path(path, to, cx));
+                    }
+                }
+                FileOp::RenameMany { items } => {
+                    crate::tags::TagStore::global(cx).update(cx, |s, cx| {
+                        for (path, new_name) in items {
+                            if let Some(parent) = path.parent() {
+                                s.rename_path(path, parent.join(new_name), cx);
+                            }
+                        }
+                    });
+                }
+                _ => {}
+            }
+        }
+        if crate::tags::TagStore::global_ref(cx).is_some_and(|s| !s.index().is_empty()) {
+            let fs = Arc::clone(&self.services.fs);
+            crate::tags::TagStore::global(cx).update(cx, |s, cx| s.recheck(fs, cx));
+        }
         if let Some(id) = follow.job {
             if let Some(subject) = follow.subject.clone() {
                 crate::op_center::OpCenter::set_subject(cx, id, subject);

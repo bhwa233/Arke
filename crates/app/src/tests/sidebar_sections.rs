@@ -442,6 +442,7 @@ fn with_hide(hide: &str) -> Vec<String> {
         t!("shelf.title").into_owned(),
         t!("sidebar.this_pc").into_owned(),
         t!("sidebar.network").into_owned(),
+        t!("tag.title").into_owned(),
         "-".to_owned(),
         t!("sidebar.follow_folder").into_owned(),
     ]
@@ -506,13 +507,14 @@ fn sections_hide_from_their_heading_and_come_back(cx: &mut TestAppContext) {
             t!("shelf.title").into_owned(),
             this_pc.clone(),
             network,
+            t!("tag.title").into_owned(),
             "-".to_owned(),
             t!("sidebar.follow_folder").into_owned(),
         ])
     );
     assert_eq!(
         checks(&ws, cx),
-        Some(vec![true, false, true, false, true, false])
+        Some(vec![true, false, true, false, true, true, false])
     );
     pick(&ws, cx, &this_pc);
     assert_eq!(current(cx).hidden_sections, vec![SidebarSection::Favorites]);
@@ -522,7 +524,7 @@ fn sections_hide_from_their_heading_and_come_back(cx: &mut TestAppContext) {
     right_click(cx, at);
     assert_eq!(
         checks(&ws, cx),
-        Some(vec![true, false, true, true, true, false])
+        Some(vec![true, false, true, true, true, true, false])
     );
     pick(&ws, cx, &favorites);
     assert!(current(cx).hidden_sections.is_empty());
@@ -558,7 +560,7 @@ fn home_hides_only_its_row(cx: &mut TestAppContext) {
     right_click(cx, at);
     assert_eq!(
         checks(&ws, cx),
-        Some(vec![false, true, true, true, true, false])
+        Some(vec![false, true, true, true, true, true, false])
     );
     pick(&ws, cx, &home);
     assert!(current(cx).hidden_sections.is_empty());
@@ -653,7 +655,7 @@ fn network_hides_and_comes_back(cx: &mut TestAppContext) {
     right_click(cx, at);
     assert_eq!(
         checks(&ws, cx),
-        Some(vec![true, true, true, true, false, false])
+        Some(vec![true, true, true, true, false, true, false])
     );
     pick(&ws, cx, &network);
     assert!(current(cx).hidden_sections.is_empty());
@@ -675,7 +677,7 @@ fn heading_opens_the_sections_menu(cx: &mut TestAppContext, heading: &str) {
     );
     assert_eq!(
         checks(&ws, cx),
-        Some(vec![false, true, true, true, true, true, false])
+        Some(vec![false, true, true, true, true, true, true, false])
     );
     // Hidden from this heading's menu, shown again from another's.
     pick(&ws, cx, &this_pc);
@@ -871,7 +873,7 @@ fn the_shelf_hides_and_comes_back(cx: &mut TestAppContext) {
     right_click(cx, at);
     assert_eq!(
         checks(&ws, cx),
-        Some(vec![true, true, false, true, true, false])
+        Some(vec![true, true, false, true, true, true, false])
     );
     pick(&ws, cx, &shelf);
     assert!(current(cx).hidden_sections.is_empty());

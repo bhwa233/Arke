@@ -714,35 +714,24 @@ impl Explorer {
     /// to go back to the automatic width. Same feel as the Details column dividers. In the column
     /// view it is the current folder column's divider instead (drag to size that column, double
     /// click to fit it to its names; the preview takes the rest).
-    /// `in_gap`: a split tab's shared preview, whose edge is the gap left of its paper.
+    /// `shared`: a split view's shared preview, sitting flush inside the unified paper on a 1 px
+    /// hairline border.
     pub(super) fn preview_resize_handle(
         &self,
-        in_gap: bool,
+        shared: bool,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let gap = super::layout::shared_gap();
-        // Centered on the gap, and no narrower than the pane's own edge when the gap is thin
-        // (compact density): the rest reaches over the preview's edge.
-        let hit_w = gap.max(theme::s_8());
         let hit = div()
             .absolute()
             .top_0()
             .bottom_0()
             // Starts on the border and covers the pane's padding: the list's scrollbar stops at
             // the border, so both stay easy to grab.
-            .when(!in_gap, |d| d.left_0().w(theme::s_8()))
-            // The gap lies over the right pane's box: keep the press from reaching that pane,
-            // which would make it the active side and hand the preview (and this drag) over.
-            .when(in_gap, |d| d.left(-(gap + hit_w) / 2.).w(hit_w).occlude());
-        let line = div()
-            .absolute()
-            .top(if in_gap { theme::r_paper() } else { px(0.) })
-            .bottom(if in_gap { theme::r_paper() } else { px(0.) })
-            .left(if in_gap { hit_w / 2. - px(1.) } else { px(0.) })
-            .w(px(2.))
-            .when(in_gap, |d| d.rounded(theme::R_FULL));
+            .left_0()
+            .w(theme::s_8())
+            .when(shared, gpui::InteractiveElement::occlude);
+        let line = div().absolute().top_0().bottom_0().left_0().w(px(2.));
         Splitter::new("preview-resize", gpui::CursorStyle::ResizeColumn)
-            .round(in_gap)
             .dragging(self.preview_edge.drag_start.is_some())
             // Where the press started and the width then: the drag moves the edge by as much as
             // the cursor moved, so it neither jumps to the cursor nor lags behind it.
@@ -750,14 +739,14 @@ impl Explorer {
                 this.pressed_preview(window, cx);
                 this.preview_edge.drag_start = Some((e.position.x, this.preview_w()));
                 // In the column view this edge is the current folder column's divider.
-                this.column_view.drag = (this.columns_active() && !in_gap).then(|| {
+                this.column_view.drag = (this.columns_active() && !shared).then(|| {
                     let current = crate::prefs::ViewColumn::Current;
                     (current, e.position.x, this.view_column_shown_width(current))
                 });
             }))
             .on_double_click(cx.listener(move |this, _: &MouseDownEvent, window, cx| {
                 this.pressed_preview(window, cx);
-                if this.columns_active() && !in_gap {
+                if this.columns_active() && !shared {
                     this.fit_view_column(crate::prefs::ViewColumn::Current, window, cx);
                 } else {
                     crate::prefs::set_preview_width(None, cx);

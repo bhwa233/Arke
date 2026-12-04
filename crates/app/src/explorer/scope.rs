@@ -323,6 +323,9 @@ impl Explorer {
 
     /// Change scope: keep the typed text and rerun for the new scope.
     pub(crate) fn set_scope(&mut self, scope: Scope, cx: &mut Context<Self>) {
+        if self.in_tag_view() {
+            return;
+        }
         if scope == self.scope() {
             // "Subfolders" again while searching one folder ("Search in this folder"): back to
             // the whole folder shown.
@@ -893,6 +896,9 @@ impl Explorer {
     /// The scope chip's text: the folder searched (this pane's, or the one searched with its
     /// subfolders), or "This PC".
     pub(super) fn scope_chip_label(&self) -> String {
+        if let Some(title) = self.tag_view_title() {
+            return title.to_string();
+        }
         let scope = self.scope();
         let folder = match scope {
             Scope::Here => self.folder_label(),
@@ -906,7 +912,7 @@ impl Explorer {
     /// typed): where they come from, which the tab and the path bar name (#562). The folder
     /// searched is named as its tab would be.
     pub(crate) fn search_place(&self) -> Option<String> {
-        if !self.search.mode || self.query.trim().is_empty() {
+        if self.in_tag_view() || !self.search.mode || self.query.trim().is_empty() {
             return None;
         }
         Some(match self.scope() {
@@ -944,6 +950,9 @@ impl Explorer {
     /// "Search <folder> (Ctrl+F)", "Search subfolders of <folder>", "Search this PC". `short`
     /// drops the folder's name, for a box too narrow for it.
     pub(crate) fn filter_placeholder(&self, locale: &str, short: bool) -> String {
+        if self.in_tag_view() {
+            return t!("tag.search_placeholder", locale = locale).into_owned();
+        }
         let name = if short {
             None
         } else if self.scope() == Scope::Subfolders {

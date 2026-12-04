@@ -389,7 +389,7 @@ impl Explorer {
                                 cx,
                                 move |this, event: &ClickEvent, window, cx| {
                                     this.run_menu_command(
-                                        click_command(command, event.modifiers().shift),
+                                        click_command(command, event.modifiers()),
                                         window,
                                         cx,
                                     );
@@ -427,6 +427,133 @@ impl Explorer {
                         menu.cues,
                     ))
             }))
+            .into_any_element()
+    }
+
+    /// Row of eight prominent color tag circles + circular `+` button for custom tags.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "renders the 8 color tag swatches plus the custom-tag '+' button as one cohesive strip"
+    )]
+    fn render_tag_strip(
+        menu: &ContextMenu,
+        level: usize,
+        state: super::TagMenuState,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let swatch_size = theme::tag_swatch();
+        let hit_size = theme::tag_swatch_hit();
+        let owner = menu.owner;
+        let dots = crate::tags::TagColor::ALL.into_iter().map(|color| {
+            let fill = color.color();
+            let all_on = state.all_has(color);
+            let partial = !all_on && state.some_has(color);
+            let label = crate::tags::TagStore::global_ref(cx)
+                .and_then(|s| {
+                    s.index()
+                        .def(color.key())
+                        .map(crate::tags::TagDef::display_name)
+                })
+                .unwrap_or_else(|| color.label());
+            div()
+                .id(("menu-tag", color.index()))
+                .debug_selector(move || format!("menu-tag-{}", color.key()))
+                .a11y_menu_item(SharedString::from(label.clone()), true, all_on, false)
+                .size(hit_size)
+                .flex_none()
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(theme::R_FULL)
+                .cursor_pointer()
+                .when(all_on, |d| d.bg(theme::tag_wash(fill)))
+                .when(partial, |d| d.border_1().border_color(fill))
+                .hover(|s| s.bg(theme::wash_strong()))
+                .tooltip(crate::workspace::tooltip(label))
+                .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
+                    if *hovered {
+                        this.hover_row(level, usize::MAX, false, cx);
+                    }
+                }))
+                .on_click(crate::popup::listener_in(
+                    owner,
+                    cx,
+                    move |this, _: &ClickEvent, window, cx| {
+                        this.run_menu_command(MenuCommand::ToggleTag(color), window, cx);
+                    },
+                ))
+                .child(
+                    div()
+                        .size(swatch_size)
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded(theme::R_FULL)
+                        .bg(fill)
+                        .when(all_on, |d| {
+                            d.child(
+                                svg()
+                                    .path(Icon::Check.path())
+                                    .size(theme::icon_sm())
+                                    .text_color(theme::on_tag(fill)),
+                            )
+                        }),
+                )
+        });
+        let add_label: SharedString = t!("tag.add_new").into_owned().into();
+        let add_btn = div()
+            .id("menu-tag-add")
+            .debug_selector(|| "menu-tag-add".to_owned())
+            .a11y_menu_item(add_label.clone(), true, false, false)
+            .size(hit_size)
+            .flex_none()
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(theme::R_FULL)
+            .cursor_pointer()
+            .hover(|s| s.bg(theme::wash_strong()))
+            .tooltip(crate::workspace::tooltip(add_label))
+            .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
+                if *hovered {
+                    this.hover_row(level, usize::MAX, false, cx);
+                }
+            }))
+            .on_click(crate::popup::listener_in(
+                owner,
+                cx,
+                move |this, _: &ClickEvent, window, cx| {
+                    this.run_menu_command(MenuCommand::OpenTagPopover, window, cx);
+                },
+            ))
+            .child(
+                div()
+                    .size(swatch_size)
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(theme::R_FULL)
+                    .bg(theme::wash_strong())
+                    .border_1()
+                    .border_color(theme::line_strong())
+                    .child(
+                        svg()
+                            .path(Icon::Plus.path())
+                            .size(theme::icon_sm())
+                            .text_color(theme::text()),
+                    ),
+            );
+        div()
+            .debug_selector(|| "menu-tags-row".to_owned())
+            .mx(theme::s_4())
+            .px(theme::s_8())
+            .py(theme::s_6())
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap(theme::s_4())
+            .children(dots)
+            .child(add_btn)
             .into_any_element()
     }
 
@@ -493,6 +620,9 @@ impl Explorer {
     ) -> AnyElement {
         if let MenuEntry::Actions(items) = entry {
             return Self::render_action_row(menu, level, items, cx);
+        }
+        if let MenuEntry::Tags(state) = entry {
+            return Self::render_tag_strip(menu, level, *state, cx);
         }
         let Some(RowParts {
             label,
@@ -579,7 +709,7 @@ impl Explorer {
                         cx,
                         move |this, event: &ClickEvent, window, cx| match command {
                             Some(command) => this.run_menu_command(
-                                click_command(command, event.modifiers().shift),
+                                click_command(command, event.modifiers()),
                                 window,
                                 cx,
                             ),
@@ -632,6 +762,25 @@ impl Explorer {
 /// buttons at its end and the separator above it. `entries.len()` when it has none.
 pub(super) const fn footer_start(entries: &[MenuEntry]) -> usize {
     match entries {
+        [
+            ..,
+            MenuEntry::Separator,
+            MenuEntry::Tags(_),
+            MenuEntry::Separator,
+            MenuEntry::Actions(_),
+        ] => entries.len() - 4,
+        [
+            ..,
+            MenuEntry::Tags(_),
+            MenuEntry::Separator,
+            MenuEntry::Actions(_),
+        ]
+        | [
+            ..,
+            MenuEntry::Separator,
+            MenuEntry::Tags(_),
+            MenuEntry::Actions(_),
+        ] => entries.len() - 3,
         [.., MenuEntry::Separator, MenuEntry::Actions(_)] => entries.len() - 2,
         [.., MenuEntry::Actions(_)] => entries.len() - 1,
         _ => entries.len(),
@@ -710,7 +859,7 @@ fn menu_a11y_items(menu: &ContextMenu) -> Vec<AnyElement> {
 impl RowParts {
     fn of(entry: &MenuEntry) -> Option<Self> {
         match entry {
-            MenuEntry::Separator | MenuEntry::Actions(_) => None,
+            MenuEntry::Separator | MenuEntry::Actions(_) | MenuEntry::Tags(_) => None,
             MenuEntry::Item(it) => Some(Self {
                 label: it.label.clone(),
                 access: it.access,

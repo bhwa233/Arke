@@ -539,6 +539,7 @@ impl Explorer {
             }
         }
         if pending.kind != NavKind::Refresh {
+            self.leave_tag_view();
             // Going up selects the folder we came from; "Open file location" selects the given
             // item.
             let mut keep = pending.select;

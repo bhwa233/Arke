@@ -182,6 +182,13 @@ impl Workspace {
             ExplorerEvent::TransferToGroup { is_move } => {
                 self.transfer_group_menu(source, *is_move, window, cx);
             }
+            ExplorerEvent::OpenTagPopover { at, targets } => {
+                self.open_tag_popover(*at, targets.clone(), window, cx);
+            }
+            ExplorerEvent::TagViewChanged => {
+                self.sync_window_title(window, cx);
+                cx.notify();
+            }
             ExplorerEvent::GroupMenu(position) => {
                 self.open_group_menu(self.tabs[tab_ix].group, *position, cx);
             }

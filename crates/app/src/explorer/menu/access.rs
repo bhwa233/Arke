@@ -141,7 +141,7 @@ pub(super) fn add_rows(entries: &mut Vec<MenuEntry>, added: Vec<MenuEntry>) {
     let key = |entry: &MenuEntry| match entry {
         MenuEntry::Item(row) => row.access.map(|a| a.key.to_ascii_lowercase()),
         MenuEntry::Submenu { access, .. } => access.map(|a| a.key.to_ascii_lowercase()),
-        MenuEntry::Actions(_) | MenuEntry::Separator => None,
+        MenuEntry::Actions(_) | MenuEntry::Tags(_) | MenuEntry::Separator => None,
     };
     for mut entry in added {
         if let Some(mine) = key(&entry)
@@ -150,17 +150,21 @@ pub(super) fn add_rows(entries: &mut Vec<MenuEntry>, added: Vec<MenuEntry>) {
             match &mut entry {
                 MenuEntry::Item(row) => row.access = None,
                 MenuEntry::Submenu { access, .. } => *access = None,
-                MenuEntry::Actions(_) | MenuEntry::Separator => {}
+                MenuEntry::Actions(_) | MenuEntry::Tags(_) | MenuEntry::Separator => {}
             }
         }
         entries.push(entry);
     }
 }
 
-/// The command a click runs: Shift+click on Delete deletes permanently, as in File Explorer.
-pub(super) const fn click_command(command: MenuCommand, shift: bool) -> MenuCommand {
+/// The command a click runs: Shift+click on Delete deletes permanently, as in File Explorer;
+/// Ctrl+click on "Open containing folder" opens it in a new tab.
+pub(super) const fn click_command(command: MenuCommand, modifiers: gpui::Modifiers) -> MenuCommand {
     match command {
-        MenuCommand::Delete if shift => MenuCommand::DeleteForever,
+        MenuCommand::Delete if modifiers.shift => MenuCommand::DeleteForever,
+        MenuCommand::OpenContainingFolder if modifiers.control => {
+            MenuCommand::OpenContainingFolderInNewTab
+        }
         other => other,
     }
 }

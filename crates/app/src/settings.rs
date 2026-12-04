@@ -60,6 +60,8 @@ pub(crate) enum SidebarSection {
     Network,
     /// Added in 0.11; 0.10 skips the name (`known_sections`) and shows the Shelf.
     Shelf,
+    /// Finder-style seven-color tags section.
+    Tags,
 }
 
 /// Reads the collapsed sections, skipping names this version doesn't know (a section added later):

@@ -353,7 +353,7 @@ impl Workspace {
     /// (Home, Settings, the Recycle Bin) covers it.
     pub(super) fn tab_drop_folder(&self, ix: usize, cx: &App) -> Option<PathBuf> {
         let view = self.tabs.get(ix)?.view();
-        if self.page_icon(view.entity_id()).is_some() {
+        if self.page_icon(view.entity_id()).is_some() || view.read(cx).in_tag_view() {
             return None;
         }
         view.read(cx).current_path().map(Path::to_path_buf)

@@ -130,13 +130,22 @@ impl Sidebar {
         }
         let current = self.here(cx);
         let places = Arc::clone(&view.read(cx).places);
-        let (this_pc_collapsed, this_pc_hidden, network_collapsed, network_hidden) = {
+        let (
+            this_pc_collapsed,
+            this_pc_hidden,
+            network_collapsed,
+            network_hidden,
+            tags_collapsed,
+            tags_hidden,
+        ) = {
             let settings = &SettingsStore::global(cx).read(cx).settings;
             (
                 settings.is_collapsed(SidebarSection::ThisPc),
                 settings.is_hidden(SidebarSection::ThisPc),
                 settings.is_collapsed(SidebarSection::Network),
                 settings.is_hidden(SidebarSection::Network),
+                settings.is_collapsed(SidebarSection::Tags),
+                settings.is_hidden(SidebarSection::Tags),
             )
         };
         // Places (pins, This PC, Network) and the vertical tab list each scroll on their own. When
@@ -204,6 +213,9 @@ impl Sidebar {
                 &mut items,
                 cx,
             );
+        }
+        if !tags_hidden {
+            self.render_tags(tags_collapsed, &mut items, cx);
         }
         // Under the favorites, rows move with them: a row more or less in the list moves them all.
         if self.favorite_drag.rows.wanted() {

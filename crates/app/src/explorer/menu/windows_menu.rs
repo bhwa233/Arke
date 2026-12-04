@@ -460,7 +460,7 @@ fn remember_pin(key: &str, entry: &MenuEntry) {
     let (icon, submenu) = match entry {
         MenuEntry::Item(item) => (item.icon.as_ref().map(MenuIcon::original), false),
         MenuEntry::Submenu { icon, .. } => (icon.as_ref().map(MenuIcon::original), true),
-        MenuEntry::Actions(_) | MenuEntry::Separator => return,
+        MenuEntry::Actions(_) | MenuEntry::Tags(_) | MenuEntry::Separator => return,
     };
     crate::menu_pin_looks::remember(key, icon, submenu);
 }
@@ -515,7 +515,7 @@ pub(super) fn entry_pin(entry: &MenuEntry) -> Option<&str> {
     match entry {
         MenuEntry::Item(item) => item.pin.as_deref(),
         MenuEntry::Submenu { pin, .. } => pin.as_deref(),
-        MenuEntry::Actions(_) | MenuEntry::Separator => None,
+        MenuEntry::Actions(_) | MenuEntry::Tags(_) | MenuEntry::Separator => None,
     }
 }
 

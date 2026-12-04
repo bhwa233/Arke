@@ -256,7 +256,15 @@ impl Explorer {
             }
             _ => None,
         };
-        let mut entries = self.build_menu(&targets, pinned, (undo, redo), &apps, net_search);
+        let tag_state = {
+            let paths: Vec<PathBuf> = targets.iter().map(|(p, _)| p.clone()).collect();
+            crate::tags::TagStore::global_ref(cx)
+                .map_or_else(super::TagMenuState::default, |store| {
+                    super::TagMenuState::from_selection(&store.index().selection_state(&paths))
+                })
+        };
+        let mut entries =
+            self.build_menu(&targets, pinned, (undo, redo), &apps, net_search, tag_state);
         if let Some(kept) = cloud {
             add_cloud_items(&mut entries, kept);
         }
@@ -465,6 +473,7 @@ impl Explorer {
         (undo, redo): (Option<String>, Option<String>),
         apps: &[OpenWithApp],
         net_search: Option<bool>,
+        tag_state: super::TagMenuState,
     ) -> Vec<MenuEntry> {
         use MenuCommand as C;
         if targets.is_empty() {
@@ -757,6 +766,13 @@ impl Explorer {
                 true,
             )
         });
+        if single && self.search.mode && arke_core::path::parent(path).is_some() {
+            entries.push(item(
+                t!("menu.open_containing_folder"),
+                Some("Shift+Enter"),
+                C::OpenContainingFolder,
+            ));
+        }
         entries.extend([
             item(
                 lab("reveal", t!("menu.reveal_in_explorer")),
@@ -770,6 +786,8 @@ impl Explorer {
             ),
             MenuEntry::Separator,
             more_options(),
+            MenuEntry::Separator,
+            MenuEntry::Tags(tag_state),
             MenuEntry::Separator,
             MenuEntry::Actions(
                 new_folder
@@ -995,7 +1013,7 @@ fn pref_key(entry: &MenuEntry) -> Option<&'static str> {
         MenuEntry::Submenu { shell: true, .. } => Some("more_options"),
         // "New" is a basic entry: always shown.
         MenuEntry::Submenu { key, .. } => (*key).filter(|k| *k != "new"),
-        MenuEntry::Actions(_) | MenuEntry::Separator => None,
+        MenuEntry::Actions(_) | MenuEntry::Tags(_) | MenuEntry::Separator => None,
     }
 }
 
@@ -1005,7 +1023,7 @@ fn order_slot(entry: &MenuEntry) -> crate::menu_order::Slot {
     use crate::menu_order::Slot;
     match entry {
         MenuEntry::Separator => Slot::Separator,
-        MenuEntry::Actions(_) => Slot::Last,
+        MenuEntry::Actions(_) | MenuEntry::Tags(_) => Slot::Last,
         MenuEntry::Submenu { shell: true, .. } => Slot::Key("more_options"),
         MenuEntry::Submenu { key: Some(key), .. } => Slot::Key(key),
         MenuEntry::Item(item) if item.command == MenuCommand::Open => Slot::Key("open"),
@@ -1045,7 +1063,7 @@ pub(crate) fn remote_menu(entries: Vec<MenuEntry>) -> Vec<MenuEntry> {
         .filter(|e| match e {
             MenuEntry::Item(item) => !local_only(&item.command),
             MenuEntry::Submenu { shell, .. } => !shell,
-            MenuEntry::Actions(_) | MenuEntry::Separator => true,
+            MenuEntry::Actions(_) | MenuEntry::Tags(_) | MenuEntry::Separator => true,
         })
         .collect();
     hide_entries(kept, &[])

@@ -233,7 +233,7 @@ impl Workspace {
                 .enumerate()
                 .map(|(ix, loc)| {
                     (
-                        super::sidebar::location_name(&loc).into(),
+                        super::sidebar::location_name(&loc, cx).into(),
                         super::sidebar::SidebarAction::HistoryJump {
                             pane,
                             back,
@@ -273,7 +273,7 @@ impl Workspace {
             .or_else(|| {
                 view.read(cx)
                     .history_next(back)
-                    .map(|loc| super::sidebar::location_name(&loc))
+                    .map(|loc| super::sidebar::location_name(&loc, cx))
             });
         folder.map_or(plain, |folder| {
             if back {
@@ -308,15 +308,18 @@ impl Workspace {
                 let id = if back { from } else { to };
                 let (t, p) = self.pane_of(id)?;
                 let view = self.tabs[t].panes[p].view.read(cx);
-                let here = match view.page() {
-                    Some(shown) => arke_core::Location::Page(shown),
-                    None => arke_core::Location::Folder(view.display_path()?.to_path_buf()),
+                let here = if view.in_tag_view() {
+                    arke_core::Location::Tag(view.active_tag_view().map(str::to_owned))
+                } else if let Some(shown) = view.page() {
+                    arke_core::Location::Page(shown)
+                } else {
+                    arke_core::Location::Folder(view.display_path()?.to_path_buf())
                 };
                 (id, here)
             }
         };
         Some((
-            super::sidebar::location_name(&loc).into(),
+            super::sidebar::location_name(&loc, cx).into(),
             super::sidebar::SidebarAction::TimelineStep { back, to, loc },
         ))
     }

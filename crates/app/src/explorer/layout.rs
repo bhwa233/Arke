@@ -243,9 +243,10 @@ pub(super) fn fit(input: &FitInput) -> Fit {
     }
 }
 
-/// Space between the right pane's paper and a split tab's shared preview.
+/// Space between the right pane and a split tab's shared preview (flush inside the shared paper,
+/// separated only by a 1 px hairline).
 pub(crate) fn shared_gap() -> gpui::Pixels {
-    theme::paper_gap()
+    px(0.)
 }
 
 /// A split tab's preview: one for the whole tab, at its right end after both panes.

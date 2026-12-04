@@ -1138,6 +1138,10 @@ const NOT_DRAWN: &[(&str, &str)] = &[
         "holds the ShelfStore entity, which views follow",
     ),
     (
+        "tags.rs GlobalTags",
+        "holds the TagStore entity, which views follow",
+    ),
+    (
         "spring.rs SpringState",
         "a change that shows refreshes the window; the rest happens during a drag",
     ),
@@ -1514,7 +1518,20 @@ const TEST_HOOKS: &[(&str, &str)] = &[
         "app/workspace/settings_panel/search.rs search_target_for_test",
         DRAWN,
     ),
+    (
+        "app/explorer/tags_view.rs visible_tag_paths_for_test",
+        INSIDE,
+    ),
+    ("app/tag_popover.rs set_query_for_test", SETS_UP),
+    ("app/tag_popover.rs set_color_for_test", SETS_UP),
+    ("app/tag_popover.rs submit_for_test", SETS_UP),
     ("app/workspace/sidebar/menu.rs menu_row_for_test", INSIDE),
+    (
+        "app/workspace/sidebar/menu.rs run_tab_menu_for_test",
+        SETS_UP,
+    ),
+    ("app/workspace/tags_page.rs tag_popover_for_test", REACHES),
+    ("app/workspace/tags_page.rs open_tags_for_test", SETS_UP),
     ("app/workspace/sidebar/tiles.rs tile_lift_for_test", MOTION),
     ("app/workspace/tabdrag.rs tab_lifted_for_test", MOTION),
     ("app/workspace/tabdrag.rs tab_slide_from_for_test", MOTION),

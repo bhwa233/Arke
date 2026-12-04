@@ -33,21 +33,24 @@ pub enum NavPage {
     RecycleBin,
 }
 
-/// Where a pane can be, and so what back and forward step through: a folder, or a page over it.
+/// Where a pane can be, and so what back and forward step through: a folder, a tag view, or a
+/// page over it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Location {
     /// A folder.
     Folder(PathBuf),
+    /// A tag view (`Some(tag_id)` for one tag, `None` for all tagged items).
+    Tag(Option<String>),
     /// A page shown over the tab.
     Page(NavPage),
 }
 
 impl Location {
-    /// The folder, or `None` for a page.
+    /// The folder, or `None` for a tag view or page.
     pub fn as_folder(&self) -> Option<&Path> {
         match self {
             Self::Folder(path) => Some(path),
-            Self::Page(_) => None,
+            Self::Tag(_) | Self::Page(_) => None,
         }
     }
 }

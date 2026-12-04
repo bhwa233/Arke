@@ -285,6 +285,7 @@ impl Render for Workspace {
             .children(Self::render_drag_end_watch(cx))
             .children(self.render_tab_drop_watch(cx))
             .children(sidebar_menu)
+            .children(self.render_tag_popover(cx))
             .children(welcome::welcome_card(window, cx))
             .children(update_page::update_notice(cx))
             .children(self.dialogs.net())

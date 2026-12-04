@@ -46,24 +46,24 @@ enum Tone {
 
 /// Outlines the pane the search box is searching, while it's typed in. Drawn over the paper; it
 /// takes no clicks.
-/// Split view: the active pane's thin accent edge, drawn over the paper's border (a shadow would
-/// show through the translucent paper and tint the whole pane).
-fn active_outline() -> impl IntoElement {
+/// Split view: thin accent bar along the top edge of the active pane, inside the unified paper.
+pub(crate) fn active_outline() -> impl IntoElement {
     div()
         .debug_selector(|| "active-pane-outline".to_owned())
         .absolute()
-        .inset_0()
-        .rounded(theme::r_paper())
-        .border_1()
-        .border_color(theme::signal_line())
+        .top_0()
+        .left_0()
+        .right_0()
+        .h(px(2.))
+        .bg(theme::signal())
 }
 
-fn search_outline() -> impl IntoElement {
+fn search_outline(split: bool) -> impl IntoElement {
     div()
         .debug_selector(|| "search-target".to_owned())
         .absolute()
         .inset_0()
-        .rounded(theme::r_paper())
+        .when(!split, |d| d.rounded(theme::r_paper()))
         .border_2()
         .border_color(theme::signal_line())
 }
@@ -272,7 +272,8 @@ impl Render for Explorer {
             }))
             .map(|d| Self::mouse_navigation(d, cx))
             .child(
-                // The paper: the single sheet holding the list
+                // The paper: in an unsplit pane, the single rounded sheet holding the list;
+                // in a split layout, flush inside the workspace's shared paper.
                 div()
                     .debug_selector(|| "paper".to_owned())
                     .relative()
@@ -281,11 +282,13 @@ impl Render for Explorer {
                     .flex_1()
                     .min_h_0()
                     .mr(self.paper_margin_right())
-                    .mb(theme::paper_gap())
-                    .rounded(theme::r_paper())
-                    .bg(theme::paper())
-                    .shadow(theme::elev_2())
-                    .children(backdrop_layer())
+                    .when(!self.pane.split, |d| {
+                        d.mb(theme::paper_gap())
+                            .rounded(theme::r_paper())
+                            .bg(theme::paper())
+                            .shadow(theme::elev_2())
+                            .children(backdrop_layer())
+                    })
                     .child(self.render_pane_row(window, cx))
                     .child(
                         div()
@@ -317,7 +320,7 @@ impl Render for Explorer {
                             .children(self.render_preview_appearing(window, cx)),
                     )
                     .children((self.pane.split && self.pane.active).then(active_outline))
-                    .children(searching.then(search_outline))
+                    .children(searching.then(|| search_outline(self.pane.split)))
                     .children(self.render_toast_stack(cx)),
             )
             .children(self.render_floating(window, cx))
@@ -376,13 +379,18 @@ impl Explorer {
         )
     }
 
-    /// Space right of the paper: the window margin, and in a split tab's rightmost pane the
-    /// shared preview too (the pane's box runs on under it).
+    /// Space right of the paper: the window margin when unsplit, and in a split tab's rightmost
+    /// pane the shared preview too (the pane's box runs on under it).
     fn paper_margin_right(&self) -> Pixels {
-        if self.pane.trailing {
-            layout::paper_margin() + self.pane.reserve
+        let edge = if self.pane.split {
+            px(0.)
         } else {
             layout::paper_margin()
+        };
+        if self.pane.trailing {
+            edge + self.pane.reserve
+        } else {
+            edge
         }
     }
 
@@ -553,9 +561,8 @@ impl Explorer {
                 .relative()
                 .size_full()
                 .flex()
-                .rounded(theme::r_paper())
-                .bg(theme::paper())
-                .shadow(theme::elev_2())
+                .border_l_1()
+                .border_color(theme::line())
                 .children(contents)
                 .child(self.preview_resize_handle(true, cx))
                 // Drops land in the folder of the side it shows.
@@ -595,7 +602,7 @@ impl Explorer {
 
 /// Background image covering the list paper, drawn underneath (gpui reads and decodes it in the
 /// background). None if unset.
-fn backdrop_layer() -> Option<impl IntoElement> {
+pub(crate) fn backdrop_layer() -> Option<impl IntoElement> {
     let (path, opacity) = theme::backdrop()?;
     Some(
         div()

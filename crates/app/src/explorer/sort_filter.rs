@@ -370,7 +370,7 @@ impl Explorer {
         cx.notify();
     }
 
-    /// Clears the filter text and leaves search mode.
+    /// Clears the filter text and leaves search mode (or stays in tag view and clears its filter).
     pub(super) fn reset_filter(&mut self, cx: &mut Context<Self>) {
         if !self.query.is_empty() {
             self.filter_input
@@ -378,6 +378,10 @@ impl Explorer {
         }
         self.query.clear();
         self.filter_terms.clear();
+        if self.in_tag_view() {
+            self.refresh_tag_view(false, cx);
+            return;
+        }
         self.set_search_mode(false, cx);
         self.ensure_filtered(cx);
     }

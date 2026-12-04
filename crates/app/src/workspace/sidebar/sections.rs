@@ -227,6 +227,7 @@ pub(super) fn section_id(section: SidebarSection) -> (&'static str, SharedString
         SidebarSection::Network => ("network-header", t!("sidebar.network")),
         // The Shelf's row, not a heading; the name is what the menu of the empty space lists.
         SidebarSection::Shelf => ("shelf-row", t!("shelf.title")),
+        SidebarSection::Tags => ("tags-header", t!("tag.title")),
     };
     (id, title.into_owned().into())
 }
@@ -240,17 +241,19 @@ const fn section_icon(section: SidebarSection) -> Icon {
         SidebarSection::ThisPc => Icon::Drive,
         SidebarSection::Network => Icon::Globe,
         SidebarSection::Shelf => Icon::Shelf,
+        SidebarSection::Tags => Icon::Tag,
     }
 }
 
 /// The sections that can be hidden (#323, #387), in the order the menu of the sidebar's empty
 /// space lists them.
-const HIDEABLE: [SidebarSection; 5] = [
+const HIDEABLE: [SidebarSection; 6] = [
     SidebarSection::Home,
     SidebarSection::Favorites,
     SidebarSection::Shelf,
     SidebarSection::ThisPc,
     SidebarSection::Network,
+    SidebarSection::Tags,
 ];
 
 /// The menu of a hideable section's heading (or Home's row): Hide, then the menu of the

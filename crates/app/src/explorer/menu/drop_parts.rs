@@ -172,7 +172,7 @@ pub(super) fn without_pins(entries: &mut [MenuEntry]) {
                 *pin = None;
                 without_pins(children);
             }
-            MenuEntry::Actions(_) | MenuEntry::Separator => {}
+            MenuEntry::Actions(_) | MenuEntry::Tags(_) | MenuEntry::Separator => {}
         }
     }
 }
@@ -189,6 +189,7 @@ mod tests {
                 MenuEntry::Submenu { label, .. } => label.to_string(),
                 MenuEntry::Separator => "-".to_owned(),
                 MenuEntry::Actions(_) => "actions".to_owned(),
+                MenuEntry::Tags(_) => "tags".to_owned(),
             })
             .collect()
     }

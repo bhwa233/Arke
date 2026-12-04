@@ -50,7 +50,7 @@ impl Explorer {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let focused = state == layout::SearchBox::Typing;
-        let active = !self.query.is_empty() || self.search.mode;
+        let active = !self.query.is_empty() || (self.search.mode && !self.in_tag_view());
         let collapsed = width <= theme::h_ctl();
         // Not in use but holding text: it shows from its start and ends in "…"; the tooltip has
         // all of it.
@@ -132,8 +132,10 @@ impl Explorer {
             .when(!self.query.is_empty() && !collapsed, |d| {
                 d.child(Self::filter_clear(cx))
             })
-            // Scope other than "this folder": show it on the right.
-            .when(!collapsed, |d| d.children(self.render_scope_chip(focused, cx)));
+            // Scope other than "this folder": show it on the right (hidden in tag views).
+            .when(!collapsed && !self.in_tag_view(), |d| {
+                d.children(self.render_scope_chip(focused, cx))
+            });
         let filter_box = Self::bind_scope_actions(filter_box, cx);
         div()
             .relative()
@@ -147,7 +149,8 @@ impl Explorer {
             // Not while the box's edit menu is open (right-click on the empty box): the menu is
             // what was asked for.
             .when(
-                focused
+                !self.in_tag_view()
+                    && focused
                     && !self.panel.dismissed
                     && (self.query.is_empty() || self.panel.strip_open)
                     && !self.filter_input.read(cx).menu_open(),
@@ -736,6 +739,11 @@ impl Explorer {
     /// count and the like (`explorer/status_chip.rs`).
     pub(crate) fn info_parts(&self, cx: &App) -> Vec<String> {
         let mut parts: Vec<String> = Vec::new();
+        if self.in_tag_view() {
+            let count = self.search.results.as_ref().map_or(0, |r| r.hits.len());
+            parts.push(tn!("info.items", count).into_owned());
+            return parts;
+        }
         if self.search.global {
             return self.computer_info(cx);
         }

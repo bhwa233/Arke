@@ -52,6 +52,9 @@ impl Explorer {
     /// Tab title: the folder's ([`Self::folder_title`]), or "Search results in …" while search
     /// results show in its place, as File Explorer names a search tab (#562).
     pub(crate) fn tab_title(&self) -> SharedString {
+        if let Some(title) = self.tag_view_title() {
+            return title.clone();
+        }
         match self.search_place() {
             Some(place) => t!("search.results_in", place = place).into_owned().into(),
             None => self.folder_title(),
@@ -524,27 +527,46 @@ impl Explorer {
         };
         match target {
             Location::Folder(path) => {
-                // The folder under the page is already shown, or still opening for the first
-                // time (a tab restored on Home): nothing to list, the page just goes.
+                // The folder under the page or tag view is already shown, or still opening for
+                // the first time (a tab restored on Home): nothing to list, just uncover it.
                 let settled = self.model.is_none()
                     || self
                         .pending
                         .as_ref()
                         .is_none_or(|p| p.kind == NavKind::Refresh);
-                let under = settled
+                let under_page = settled
                     && self.page.is_some()
                     && self.display_path().is_some_and(|p| same_folder(p, &path));
-                if under {
+                let under_tag = settled
+                    && self.tag_view.is_some()
+                    && self.model.is_some()
+                    && self.display_path().is_some_and(|p| same_folder(p, &path));
+                if under_page {
                     let from = self.page.take().map(Location::Page);
                     self.history.commit(kind, from, &Location::Folder(path));
                     cx.emit(ExplorerEvent::PageHidden { kind });
+                    cx.notify();
+                } else if under_tag {
+                    let from = self.here();
+                    self.leave_tag_view();
+                    self.history.commit(kind, from, &Location::Folder(path));
+                    self.refresh_placeholders(&rust_i18n::locale(), cx);
+                    cx.emit(ExplorerEvent::TagViewChanged);
                     cx.notify();
                 } else {
                     self.navigate(path, kind, cx);
                 }
             }
+            Location::Tag(tag_id) => {
+                let was_page = self.page.is_some();
+                self.open_tag(tag_id, kind, false, cx);
+                if was_page {
+                    cx.emit(ExplorerEvent::PageHidden { kind });
+                }
+            }
             Location::Page(page) => {
                 let from = self.here();
+                self.leave_tag_view();
                 self.history.commit(kind, from, &Location::Page(page));
                 self.page = Some(page);
                 cx.emit(ExplorerEvent::PageShown { page, kind });
@@ -554,9 +576,12 @@ impl Explorer {
         true
     }
 
-    /// Where the pane is for the history: the page over it, else its folder (`None` before the
-    /// first folder is listed).
+    /// Where the pane is for the history: the tag view or page over it, else its folder (`None`
+    /// before the first folder is listed).
     pub(super) fn here(&self) -> Option<Location> {
+        if let Some(tv) = &self.tag_view {
+            return Some(Location::Tag(tv.tag_id.clone()));
+        }
         self.current_path().map(|path| {
             self.page
                 .map_or_else(|| Location::Folder(path.to_path_buf()), Location::Page)
@@ -571,10 +596,17 @@ impl Explorer {
             return false;
         }
         // The folder still opening counts: a tab restored on Home has not listed it yet.
-        let from = self.display_path().map(|path| {
-            self.page
-                .map_or_else(|| Location::Folder(path.to_path_buf()), Location::Page)
-        });
+        let from = self
+            .tag_view
+            .as_ref()
+            .map(|tv| Location::Tag(tv.tag_id.clone()))
+            .or_else(|| {
+                self.display_path().map(|path| {
+                    self.page
+                        .map_or_else(|| Location::Folder(path.to_path_buf()), Location::Page)
+                })
+            });
+        self.leave_tag_view();
         self.page = Some(page);
         if start {
             self.history = History::default();
@@ -695,6 +727,9 @@ impl Explorer {
     }
 
     pub(crate) fn go_up(&mut self, _: &GoUp, _: &mut Window, cx: &mut Context<Self>) {
+        if self.in_tag_view() {
+            return;
+        }
         let Some(here) = self.display_path().map(Path::to_path_buf) else {
             return;
         };
@@ -706,6 +741,10 @@ impl Explorer {
     }
 
     pub(crate) fn refresh(&mut self, _: &Refresh, _: &mut Window, cx: &mut Context<Self>) {
+        if self.in_tag_view() {
+            self.refresh_tag_view(true, cx);
+            return;
+        }
         self.folder_sizes.invalidate();
         self.revisit_cloud_folder();
         self.reload(cx);

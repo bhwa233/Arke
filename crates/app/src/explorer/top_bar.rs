@@ -122,7 +122,7 @@ impl Explorer {
             return SearchBox::Typing;
         }
         SearchBox::Idle {
-            text: !self.query.is_empty() || self.search.mode,
+            text: !self.query.is_empty() || (self.search.mode && !self.in_tag_view()),
         }
     }
 
@@ -393,10 +393,11 @@ impl Explorer {
     ) -> AnyElement {
         // The bar is the pane's own again, not Home's.
         self.path_bar.home = None;
-        let can_up = self
-            .display_path()
-            .and_then(arke_core::path::parent)
-            .is_some();
+        let can_up = !self.in_tag_view()
+            && self
+                .display_path()
+                .and_then(arke_core::path::parent)
+                .is_some();
         // How the row fits (#388, #474, #528), from the pane's width alone: the path bar keeps
         // its share whatever folder it shows, and collapses levels to fit its box.
         let selecting = !self.search.mode && !self.selection.is_empty();

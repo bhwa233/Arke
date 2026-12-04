@@ -94,6 +94,7 @@ mod stuck_drag;
 mod tab_drag;
 mod tab_strip;
 mod tabs;
+mod tags;
 mod tests_columns;
 mod tests_commands;
 mod tests_home_favorites;

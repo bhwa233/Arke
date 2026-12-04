@@ -47,10 +47,10 @@ impl Explorer {
     }
 
     pub(super) fn start_edit_path(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        // Home is no folder: its box starts empty rather than with the folder under it.
+        // Home and tag views are no folder: the box starts empty rather than with the folder under it.
         let text = self
             .display_path()
-            .filter(|_| !self.path_bar.on_home())
+            .filter(|_| !self.path_bar.on_home() && !self.in_tag_view())
             .map_or_default(|p| p.display().to_string());
         self.path_bar.editing = true;
         self.path_bar.begin_edit(text, cx);

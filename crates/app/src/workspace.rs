@@ -58,6 +58,7 @@ mod tabghost;
 mod tabmove;
 mod tabs;
 mod tabstrip;
+mod tags_page;
 mod tooltips;
 // The uninstaller is Windows-only (`crate::uninstall`).
 #[cfg(windows)]
@@ -368,9 +369,11 @@ pub(crate) struct Workspace {
     dialogs: dialogs::Dialogs,
     /// The Workspaces panel and the saved workspace this window shows (`saved.rs` keeps it).
     saved: saved::Saved,
-    /// The pages open in this window's tabs: Home, Settings, Recycle Bin, What's new
+    /// The pages open in this window's tabs: Home, Settings, Recycle Bin, Tags, What's new
     /// (`pages.rs` keeps them).
     pages: pages::Pages,
+    /// Open floating "Add new tag" popover, anchored in this window.
+    tag_popover: Option<tags_page::TagPopoverHost>,
     /// What this window does once settings load.
     startup: Startup,
     /// Where the title row above the panes was laid out (the active pane draws it).
@@ -510,9 +513,10 @@ impl Workspace {
             crate::quick_access::refresh(&this.services.shell, places, cx);
             // Another program may have added or deleted files.
             this.refresh_disk_space(cx);
-            // Shelf items may have been moved or deleted outside Arke.
+            // Shelf items and tagged items may have been moved or deleted outside Arke.
             let fs = Arc::clone(&this.services.fs);
             crate::shelf::ShelfStore::global(cx).update(cx, |s, cx| s.recheck(fs, cx));
+            this.recheck_tags(cx);
             // Global search: probe network locations that were unreachable last time.
             if let Some(global) = crate::global_search::GlobalSearch::global(cx) {
                 global.update(cx, super::global_search::GlobalSearch::recheck_network);
@@ -559,6 +563,7 @@ impl Workspace {
             dialogs: dialogs::Dialogs::default(),
             saved: saved::Saved::new(),
             pages: pages::Pages::default(),
+            tag_popover: None,
             startup: if start_default {
                 Startup::Default
             } else {

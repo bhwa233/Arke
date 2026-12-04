@@ -94,6 +94,22 @@ impl Workspace {
             | SidebarAction::ShelfRemove(_)
             | SidebarAction::ShelfReveal(_) => self.run_shelf_action(&action, window, cx),
             SidebarAction::OpenRecycleInNewTab => self.open_recycle(true, window, cx),
+            SidebarAction::OpenTags(tag_id) => self.open_tags(tag_id, false, window, cx),
+            SidebarAction::OpenTagsInNewTab(tag_id) => self.open_tags(tag_id, true, window, cx),
+            SidebarAction::AddCustomTag(at) => {
+                self.open_tag_popover(at, Vec::new(), window, cx);
+            }
+            SidebarAction::RenameTag(id) => self.start_tag_rename(&id, window, cx),
+            SidebarAction::ClearTag(id) => {
+                crate::tags::TagStore::global(cx).update(cx, |s, cx| {
+                    s.clear_tag(&id, cx);
+                });
+            }
+            SidebarAction::DeleteTag(id) => {
+                crate::tags::TagStore::global(cx).update(cx, |s, cx| {
+                    s.delete_tag(&id, cx);
+                });
+            }
             SidebarAction::SetRecyclePinned(pinned) => {
                 Self::set_recycle_pinned(pinned, cx);
                 if pinned {

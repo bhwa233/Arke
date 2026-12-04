@@ -219,6 +219,38 @@ impl Explorer {
                 }
             }
             C::AddToShelf => self.add_paths_to_shelf(targets.clone(), cx),
+            C::ToggleTag(color) => {
+                crate::tags::TagStore::global(cx)
+                    .update(cx, |store, cx| store.toggle(&targets, color.key(), cx));
+            }
+            C::OpenTagPopover => {
+                cx.emit(ExplorerEvent::OpenTagPopover {
+                    at: menu.position,
+                    targets,
+                });
+            }
+            C::OpenContainingFolder => {
+                if let Some((path, _)) = targets.first()
+                    && let Some(parent) = arke_core::path::parent(path)
+                {
+                    let select = arke_core::path::leaf_name(path).map(Arc::from);
+                    self.navigate_selecting(parent, arke_core::NavKind::New, select, cx);
+                }
+            }
+            C::OpenContainingFolderInNewTab => {
+                if let Some((path, _)) = targets.first()
+                    && let Some(parent) = arke_core::path::parent(path)
+                {
+                    let select: Vec<Arc<str>> = arke_core::path::leaf_name(path)
+                        .map(Arc::from)
+                        .into_iter()
+                        .collect();
+                    cx.emit(ExplorerEvent::LockedNav {
+                        path: parent,
+                        select,
+                    });
+                }
+            }
             C::OpenFileLocation => {
                 if let Some((path, false)) = targets.first().cloned() {
                     let shell = Arc::clone(&self.services.shell);

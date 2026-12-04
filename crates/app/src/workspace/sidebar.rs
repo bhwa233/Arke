@@ -36,6 +36,7 @@ use crate::text_input::TextInput;
 use crate::theme;
 
 use favorites::FavoriteRename;
+use tags::TagRename;
 use tree::Tree;
 
 #[cfg(test)]
@@ -50,6 +51,7 @@ mod menu;
 mod pin_drag;
 mod sections;
 mod tabs;
+mod tags;
 mod tiles;
 mod tree;
 
@@ -139,6 +141,18 @@ pub(super) enum SidebarAction {
     OpenSettings,
     OpenRecycleInNewTab,
     SetRecyclePinned(bool),
+    /// Open the aggregated Tags page (filtered to a tag ID, or all tags when `None`).
+    OpenTags(Option<String>),
+    /// Open the Tags page in a new tab.
+    OpenTagsInNewTab(Option<String>),
+    /// Open the floating "Add new tag" popover from the sidebar Tags header.
+    AddCustomTag(gpui::Point<Pixels>),
+    /// Start inline renaming a tag in the sidebar.
+    RenameTag(String),
+    /// Remove a tag from every file carrying it.
+    ClearTag(String),
+    /// Delete a custom tag definition (and remove it from all files).
+    DeleteTag(String),
     /// The collapsed sidebar opens over the content on hover (#122).
     SetSidebarPeek(bool),
     /// Hide a section of the sidebar (its heading's menu, #323).
@@ -213,6 +227,10 @@ pub(super) struct SidebarProps {
     pub(super) home_open: bool,
     /// The Recycle Bin is showing in the active tab: its row is marked like the current folder.
     pub(super) recycle_open: bool,
+    /// The Tags page is showing in the active tab.
+    pub(super) tags_open: bool,
+    /// Active filter on the Tags page (`Some(tag_id)` highlights that tag's sidebar row).
+    pub(super) active_tag: Option<String>,
     /// Settings is showing in the active tab: its button is marked, and clicking it closes it.
     pub(super) settings_open: bool,
     /// What's New is showing in the active tab: Back closes it.
@@ -228,10 +246,14 @@ pub(super) struct SidebarProps {
 }
 
 impl SidebarProps {
-    /// A page (Home, Settings, the Recycle Bin, What's New) covers the active tab: the folder
+    /// A page (Home, Settings, the Recycle Bin, Tags, What's New) covers the active tab: the folder
     /// under it isn't where the user is (#98).
     pub(super) const fn page_shown(&self) -> bool {
-        self.home_open || self.settings_open || self.recycle_open || self.whats_new_open
+        self.home_open
+            || self.settings_open
+            || self.recycle_open
+            || self.tags_open
+            || self.whats_new_open
     }
 }
 
@@ -344,6 +366,10 @@ pub(crate) struct Sidebar {
     pub(super) place_rename: Option<super::place_rename::PlaceRename>,
     /// The favorite being renamed in place (#259).
     pub(super) favorite_rename: Option<FavoriteRename>,
+    /// The tag being renamed in place in the sidebar.
+    pub(super) tag_rename: Option<TagRename>,
+    /// Drag-to-reorder animation for the sidebar Tags list.
+    pub(super) tag_reorder: Rc<crate::reorder::Reorder<String>>,
     /// Folders the tree expanded by itself to show the current folder (#241). They collapse again
     /// once the current folder moves elsewhere; folders the user expands are never in here.
     pub(super) tree_auto: std::collections::HashSet<PathBuf>,
@@ -399,10 +425,15 @@ impl Sidebar {
             workspace,
             props: SidebarProps::default(),
             view_watch: None,
-            _stores_watch: crate::redraw::follow(
-                Stores::SETTINGS | Stores::SHELF | Stores::WORKSPACES | Stores::UPDATE,
-                cx,
-            ),
+            _stores_watch: {
+                let mut watch = crate::redraw::follow(
+                    Stores::SETTINGS | Stores::SHELF | Stores::WORKSPACES | Stores::UPDATE,
+                    cx,
+                );
+                let tags = crate::tags::TagStore::global(cx);
+                watch.push(cx.observe(&tags, |_, _, cx| cx.notify()));
+                watch
+            },
             tree: Tree::default(),
             peek: super::rail::Peek::default(),
             focus,
@@ -420,6 +451,8 @@ impl Sidebar {
             rail_tabs_scroll: ScrollHandle::new(),
             place_rename: None,
             favorite_rename: None,
+            tag_rename: None,
+            tag_reorder: Rc::new(crate::reorder::Reorder::default()),
             tree_auto: HashSet::new(),
             followed: None,
             follow_pending: std::cell::Cell::new(false),
@@ -651,10 +684,15 @@ pub(super) fn display_name(path: &Path) -> String {
     )
 }
 
-/// Name of a history entry: its folder's name, or the page's title.
-pub(super) fn location_name(loc: &arke_core::Location) -> String {
+/// Name of a history entry: its folder's name, tag's name, or page's title.
+pub(super) fn location_name(loc: &arke_core::Location, cx: &App) -> String {
     match loc {
         arke_core::Location::Folder(path) => display_name(path),
+        arke_core::Location::Tag(tag_id) => {
+            crate::explorer::tags_view::resolve_tag_header(tag_id.as_deref(), cx)
+                .0
+                .to_string()
+        }
         arke_core::Location::Page(arke_core::NavPage::Home) => {
             rust_i18n::t!("home.title").into_owned()
         }
@@ -796,7 +834,8 @@ impl Workspace {
                 page: pages
                     .get(tab.active_pane)
                     .and_then(Option::as_ref)
-                    .map(|&(_, icon)| icon),
+                    .map(|&(_, icon)| icon)
+                    .or_else(|| tab.view().read(cx).in_tag_view().then_some(Icon::Tag)),
                 tip: Self::tip_of(tab, &pages, cx),
                 titles,
                 pinned: tab.pinned,
@@ -834,6 +873,8 @@ impl Workspace {
         SidebarProps {
             home_open: self.home_open(),
             recycle_open: self.recycle_open(),
+            tags_open: self.tags_open(cx),
+            active_tag: self.active_tag_filter(cx),
             settings_open: self.settings_open(),
             whats_new_open: self.whats_new_open(),
             view: Some(self.active_view().clone()),

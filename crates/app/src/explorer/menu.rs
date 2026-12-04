@@ -198,6 +198,10 @@ pub(crate) enum MenuCommand {
     ChooseApp,
     /// Shortcut: go to its target and select it.
     OpenFileLocation,
+    /// Multi-folder view (search / tag view): open this item's parent folder and select it.
+    OpenContainingFolder,
+    /// Ctrl+click on [`Self::OpenContainingFolder`]: open its parent folder in a new tab and select it.
+    OpenContainingFolderInNewTab,
     /// Symlink or junction: go to the folder its target is in and select the target.
     GoToLinkTarget,
     /// Column header menu: show or hide a Details column.
@@ -215,6 +219,10 @@ pub(crate) enum MenuCommand {
     ToggleSync,
     /// Split view, from the pane row's "⋯": compare the two folders, or stop.
     ToggleCompare,
+    /// Toggle a built-in color tag on the menu targets.
+    ToggleTag(crate::tags::TagColor),
+    /// Open the floating custom tag popover for the menu targets.
+    OpenTagPopover,
 }
 
 /// An app listed under "Open with": one the user added in Settings › Context menu.
@@ -276,7 +284,10 @@ const fn glyph_for(command: MenuCommand) -> Option<Icon> {
         C::ImportSettings => Icon::Settings,
         C::SetBackground => Icon::Image,
         C::KeepOnDevice => Icon::Drive,
-        C::OpenFileLocation | C::GoToLinkTarget => Icon::Folder,
+        C::OpenFileLocation
+        | C::OpenContainingFolder
+        | C::OpenContainingFolderInNewTab
+        | C::GoToLinkTarget => Icon::Folder,
         C::ToggleSearchNetwork | C::SearchInFolder => Icon::Search,
         C::FreeUpSpace => Icon::Cloud,
         C::AddToShelf => Icon::Shelf,
@@ -358,6 +369,40 @@ pub(crate) struct MenuItem {
     verb: Option<String>,
 }
 
+/// State of the eight built-in color dots for the current menu targets (1 bit per `TagColor`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct TagMenuState {
+    /// Bitmask of built-in colors present on every selected target.
+    pub(crate) all: u8,
+    /// Bitmask of built-in colors present on at least one selected target.
+    pub(crate) some: u8,
+}
+
+impl TagMenuState {
+    pub(super) fn from_selection(sel: &crate::tags::TagSelectionState) -> Self {
+        let mut all = 0u8;
+        let mut some = 0u8;
+        for color in crate::tags::TagColor::ALL {
+            let bit = 1u8 << color.index();
+            if sel.all.contains(color.key()) {
+                all |= bit;
+            }
+            if sel.some.contains(color.key()) {
+                some |= bit;
+            }
+        }
+        Self { all, some }
+    }
+
+    pub(super) const fn all_has(self, color: crate::tags::TagColor) -> bool {
+        (self.all & (1u8 << color.index())) != 0
+    }
+
+    pub(super) const fn some_has(self, color: crate::tags::TagColor) -> bool {
+        (self.some & (1u8 << color.index())) != 0
+    }
+}
+
 #[derive(Clone)]
 pub(crate) enum MenuEntry {
     Item(MenuItem),
@@ -383,6 +428,8 @@ pub(crate) enum MenuEntry {
     /// Row of icon buttons (a folder's new folder, cut, copy, rename, delete) at the bottom, as in
     /// the Windows 11 menu.
     Actions(Vec<MenuItem>),
+    /// Finder-style row of eight color tag dots + custom tag `+` button.
+    Tags(TagMenuState),
     Separator,
 }
 
@@ -391,8 +438,8 @@ impl MenuEntry {
         match self {
             Self::Item(i) => i.enabled,
             Self::Submenu { enabled, .. } => *enabled,
-            // Icon buttons are mouse-only; the keyboard has Ctrl+X, Ctrl+C, F2, Delete and "New".
-            Self::Actions(_) | Self::Separator => false,
+            // Icon buttons and tag dots are mouse-only.
+            Self::Actions(_) | Self::Tags(_) | Self::Separator => false,
         }
     }
 
@@ -400,7 +447,7 @@ impl MenuEntry {
         match self {
             Self::Item(i) => i.icon.is_some() || i.glyph.is_some() || i.checked,
             Self::Submenu { icon, glyph, .. } => icon.is_some() || glyph.is_some(),
-            Self::Actions(_) | Self::Separator => false,
+            Self::Actions(_) | Self::Tags(_) | Self::Separator => false,
         }
     }
 
@@ -966,6 +1013,7 @@ impl ContextMenu {
                         .collect::<Vec<_>>()
                         .join(" ")
                 ),
+                MenuEntry::Tags(_) => format!("({})", t!("tag.title")),
                 MenuEntry::Separator => "—".into(),
             })
             .collect()

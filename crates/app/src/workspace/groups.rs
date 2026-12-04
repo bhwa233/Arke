@@ -529,11 +529,12 @@ impl Workspace {
 
     pub(super) fn group_area(&self, window: &Window) -> Bounds<Pixels> {
         let title = crate::theme::h_bar();
+        let gap = crate::theme::paper_gap();
         Bounds::new(
             point(crate::theme::sidebar_width(), title),
             size(
-                self.panes_width_hint().max(px(0.)),
-                (window.viewport_size().height - title).max(px(0.)),
+                (self.panes_width_hint() - gap).max(px(0.)),
+                (window.viewport_size().height - title - gap).max(px(0.)),
             ),
         )
     }
@@ -985,17 +986,20 @@ impl Workspace {
             .child(title)
             .child(
                 div()
+                    .relative()
                     .flex()
                     .min_h_0()
                     .flex_1()
+                    .mr(theme::paper_gap())
+                    .mb(theme::paper_gap())
+                    .rounded(theme::r_paper())
+                    .bg(theme::paper())
+                    .shadow(theme::elev_2())
+                    .overflow_hidden()
+                    .children(crate::explorer::backdrop_layer())
                     .child(self.render_group_node(&self.groups.layout, area, cx))
                     .children(preview.zip(self.shared_preview).map(|(preview, shared)| {
-                        div()
-                            .flex_none()
-                            .w(shared.width)
-                            .h_full()
-                            .ml(theme::paper_gap())
-                            .child(preview)
+                        div().flex_none().w(shared.width).h_full().child(preview)
                     })),
             )
             .into_any_element()
@@ -1020,14 +1024,15 @@ impl Workspace {
                     return div().into_any_element();
                 };
                 div()
+                    .relative()
                     .flex()
                     .when(!*horizontal, gpui::Styled::flex_col)
                     .flex_none()
                     .w(bounds.size.width)
                     .h(bounds.size.height)
                     .child(self.render_group_node(first, a, cx))
-                    .child(self.group_divider(*id, *horizontal, bounds, cx))
                     .child(self.render_group_node(second, b, cx))
+                    .child(self.group_divider(*id, *horizontal, bounds, a, cx))
                     .into_any_element()
             }
         }
@@ -1038,21 +1043,33 @@ impl Workspace {
         id: u64,
         horizontal: bool,
         bounds: Bounds<Pixels>,
+        first: Bounds<Pixels>,
         cx: &mut Context<Self>,
     ) -> gpui::Div {
+        // Flush hairline divider inside the unified paper: 1 px resting line with an 8 px hit
+        // area centered on it that lights up to 2 px on hover/drag.
+        let hairline = div()
+            .absolute()
+            .bg(theme::line())
+            .when(horizontal, |d| d.top_0().bottom_0().left_0().w(px(1.)))
+            .when(!horizontal, |d| d.left_0().right_0().top_0().h(px(1.)));
         let hit = div()
             .absolute()
+            .occlude()
             .when(horizontal, |d| {
-                d.left(-theme::s_4()).w(theme::s_8()).h_full()
+                d.top_0().bottom_0().left(-theme::s_4()).w(theme::s_8())
             })
             .when(!horizontal, |d| {
-                d.top(-theme::s_4()).h(theme::s_8()).w_full()
+                d.left_0().right_0().top(-theme::s_4()).h(theme::s_8())
             });
         let line = div()
             .absolute()
-            .bg(theme::line_strong())
-            .when(horizontal, |d| d.left(theme::s_4()).w(px(1.)).h_full())
-            .when(!horizontal, |d| d.top(theme::s_4()).h(px(1.)).w_full());
+            .when(horizontal, |d| {
+                d.top_0().bottom_0().left(theme::s_4() - px(1.)).w(px(2.))
+            })
+            .when(!horizontal, |d| {
+                d.left_0().right_0().top(theme::s_4() - px(1.)).h(px(2.))
+            });
         let cursor = if horizontal {
             gpui::CursorStyle::ResizeColumn
         } else {
@@ -1085,10 +1102,14 @@ impl Workspace {
             }))
             .render(hit, line);
         div()
-            .relative()
-            .flex_none()
-            .when(horizontal, |d| d.w(px(0.)).h_full())
-            .when(!horizontal, |d| d.h(px(0.)).w_full())
+            .absolute()
+            .when(horizontal, |d| {
+                d.top_0().bottom_0().left(first.size.width).w(px(0.))
+            })
+            .when(!horizontal, |d| {
+                d.left_0().right_0().top(first.size.height).h(px(0.))
+            })
+            .child(hairline)
             .child(handle)
     }
 
@@ -1102,6 +1123,7 @@ impl Workspace {
             return div().into_any_element();
         };
         let strip = Self::horizontal_tabs(cx).then(|| self.render_group_strip(group, active, cx));
+        let is_active = group == self.active_group();
         div()
             .id(("pane-group", group))
             .debug_selector(|| format!("pane-group-{group}"))
@@ -1125,19 +1147,8 @@ impl Workspace {
                             }
                         }),
                     )
-                    .child(self.group_content(active)),
+                    .child(self.group_content(active, is_active)),
             )
-            .when(group == self.active_group(), |element| {
-                element.child(
-                    div()
-                        .absolute()
-                        .top_0()
-                        .left_0()
-                        .right_0()
-                        .h(px(1.))
-                        .bg(theme::signal_line()),
-                )
-            })
             .into_any_element()
     }
 
@@ -1176,6 +1187,8 @@ impl Workspace {
             .items_center()
             .gap(theme::s_4())
             .px(theme::s_4())
+            .border_b_1()
+            .border_color(theme::line())
             .overflow_x_scroll()
             .track_scroll(&scroll)
             .on_drop(cx.listener(move |this, _: &DraggedTab, window, cx| {
@@ -1234,7 +1247,7 @@ impl Workspace {
             })
     }
 
-    fn group_content(&self, index: usize) -> AnyElement {
+    fn group_content(&self, index: usize, active: bool) -> AnyElement {
         let view = self.tabs[index].view();
         let id = view.entity_id();
         let content = if let Some(page) = self.pages.homes.iter().find(|page| page.owner.view == id)
@@ -1258,15 +1271,13 @@ impl Workspace {
             || view.clone().into_any_element(),
             |content| {
                 div()
+                    .relative()
                     .flex()
                     .flex_col()
                     .size_full()
                     .overflow_hidden()
-                    .mr(theme::paper_gap())
-                    .mb(theme::paper_gap())
-                    .rounded(theme::r_paper())
-                    .bg(theme::paper())
                     .child(content)
+                    .when(active, |d| d.child(crate::explorer::active_outline()))
                     .into_any_element()
             },
         )

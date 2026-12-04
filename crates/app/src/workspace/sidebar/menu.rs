@@ -37,11 +37,13 @@ pub(in crate::workspace) enum MenuFor {
 const fn menu_glyph(action: &SidebarAction) -> Option<Icon> {
     use SidebarAction as A;
     Some(match action {
-        A::OpenInNewTab(_) | A::OpenRecycleInNewTab => Icon::TabOpen,
+        A::OpenInNewTab(_) | A::OpenRecycleInNewTab | A::OpenTagsInNewTab(_) => Icon::TabOpen,
+        A::OpenTags(_) => Icon::Tag,
+        A::AddCustomTag(_) => Icon::Plus,
         A::TogglePin(_) | A::SetRecyclePinned(_) | A::TogglePinTab(_) => Icon::Pin,
         A::MoveToList(_) => Icon::ViewList,
         A::MoveToTiles(_) => Icon::ViewGrid,
-        A::RenamePlace(_) | A::RenameFavorite(_) => Icon::Rename,
+        A::RenamePlace(_) | A::RenameFavorite(_) | A::RenameTag(_) => Icon::Rename,
         A::OpenTerminal(_) => Icon::Terminal,
         A::OpenInExplorer(_) => Icon::Explorer,
         A::CopyPath(_) => Icon::CopyPath,
@@ -61,6 +63,8 @@ const fn menu_glyph(action: &SidebarAction) -> Option<Icon> {
         | A::ForgetRemote(_)
         | A::ShelfRemove(_)
         | A::ShelfClear
+        | A::ClearTag(_)
+        | A::DeleteTag(_)
         | A::CloseTab(_)
         | A::CloseSide(_)
         | A::CloseGroup(_) => Icon::Close,
@@ -105,6 +109,9 @@ const fn menu_group(action: &SidebarAction) -> u8 {
         | A::OpenBeside(_)
         | A::OpenInNewWindow(_)
         | A::OpenRecycleInNewTab
+        | A::OpenTags(_)
+        | A::OpenTagsInNewTab(_)
+        | A::AddCustomTag(_)
         | A::OpenFile(_)
         | A::RevealFile(_)
         | A::ShelfReveal(_) => 0,
@@ -113,7 +120,8 @@ const fn menu_group(action: &SidebarAction) -> u8 {
         | A::MoveToList(_)
         | A::MoveToTiles(_)
         | A::RenamePlace(_)
-        | A::RenameFavorite(_) => 1,
+        | A::RenameFavorite(_)
+        | A::RenameTag(_) => 1,
         A::DisconnectDrive(_)
         | A::EjectDrive(_)
         | A::FormatDrive(_)
@@ -138,7 +146,7 @@ const fn menu_group(action: &SidebarAction) -> u8 {
         A::WindowMinimize | A::WindowMaximize | A::WindowRestore | A::WindowClose => 7,
         A::OpenSettings => 8,
         A::ShelfToHere { .. } => 9,
-        A::ShelfClear | A::ShelfRemove(_) => 10,
+        A::ShelfClear | A::ShelfRemove(_) | A::ClearTag(_) | A::DeleteTag(_) => 10,
         A::HistoryJump { .. } | A::TimelineStep { .. } => 11,
         A::SetSidebarPeek(_) => 12,
         A::ShowSection(..) => 13,

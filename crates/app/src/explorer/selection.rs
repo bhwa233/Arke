@@ -411,7 +411,14 @@ impl Explorer {
             self.toggle_quick_look(cx);
             return;
         }
-        if !self.query.is_empty() || self.search.mode {
+        if self.in_tag_view() {
+            if self.query.is_empty() {
+                self.reset_search_pick();
+                self.search.cursor = None;
+            } else {
+                self.reset_filter(cx);
+            }
+        } else if !self.query.is_empty() || self.search.mode {
             self.reset_filter(cx);
             self.resolve_cursor();
         } else {
