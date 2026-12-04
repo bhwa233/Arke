@@ -2436,7 +2436,7 @@ fn tab_shown(cx: &mut VisualTestContext, ix: usize) -> bool {
 /// first and scrolls.
 #[gpui::test]
 fn many_tabs_leave_the_places_alone(cx: &mut TestAppContext) {
-    let (ws, cx) = sidebar_with_tabs(cx, 20, 1000.);
+    let (ws, cx) = sidebar_with_tabs(cx, 20, 1280.);
     // Less than a pixel: rounding, not squeezed.
     assert!(ws.update(cx, |ws, cx| ws.sidebar().read(cx).places_overflow()) < gpui::px(1.));
     assert!(tab_shown(cx, 0) && tab_shown(cx, 2), "the first tabs show");
@@ -2456,7 +2456,7 @@ fn a_short_window_keeps_three_tabs_then_shrinks_the_places(cx: &mut TestAppConte
 /// Few tabs: nothing scrolls and nothing is cut.
 #[gpui::test]
 fn few_tabs_and_room_to_spare_scroll_nothing(cx: &mut TestAppContext) {
-    let (ws, cx) = sidebar_with_tabs(cx, 3, 1000.);
+    let (ws, cx) = sidebar_with_tabs(cx, 3, 1280.);
     // Less than a pixel: rounding, not squeezed.
     assert!(ws.update(cx, |ws, cx| ws.sidebar().read(cx).places_overflow()) < gpui::px(1.));
     for ix in 0..3 {

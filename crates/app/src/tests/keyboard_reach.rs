@@ -530,6 +530,10 @@ const NOT_SURFACES: &[(&str, &str)] = &[
         "dialog-role:properties/view.rs",
         "the Properties window, a window of its own:          properties_window::a_screen_reader_is_in_the_properties_from_the_start",
     ),
+    (
+        "dialog-role:tag_popover.rs",
+        "the custom tag popover: tests::tags::custom_tag_popover_creates_applies_and_lists_below_builtins",
+    ),
 ];
 
 fn surface(name: &str) -> &'static Surface {

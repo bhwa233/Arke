@@ -101,6 +101,8 @@ fn access_name(label: &str, action: &SidebarAction) -> Option<&'static str> {
     use SidebarAction as A;
     Some(match action {
         A::OpenInNewTab(_) | A::OpenRecycleInNewTab | A::OpenTagsInNewTab(_) => "open_tab",
+        A::OpenBeside(_) => "open_beside",
+        A::OpenInNewWindow(_) => "new_window",
         // "Add" and "Remove" are one row with two texts, and each has its own letter.
         A::TogglePin(_) if label != t!("sidebar.remove_favorite") => "fav_add",
         A::TogglePin(_) | A::SetRecyclePinned(false) => "fav_remove",
@@ -128,6 +130,13 @@ fn access_name(label: &str, action: &SidebarAction) -> Option<&'static str> {
         A::ReopenClosedTab => "reopen_tab",
         A::Unsplit(_) => "unsplit",
         A::CloseSide(_) => "close_side",
+        A::SplitTab(..) => "split_right",
+        A::SplitAndMove(_) => "split_move",
+        A::TabInNewWindow { move_tab: true, .. } => "move_tab_window",
+        A::TabInNewWindow {
+            move_tab: false, ..
+        } => "copy_tab_window",
+        A::CloseGroup(_) => "close_group",
         A::WindowMinimize => "win_min",
         A::WindowMaximize => "win_max",
         A::WindowRestore => "win_restore",
@@ -149,13 +158,7 @@ fn access_name(label: &str, action: &SidebarAction) -> Option<&'static str> {
         | A::AddCustomTag(_)
         | A::ClearTag(_)
         | A::DeleteTag(_)
-        | A::CloseGroup(_)
-        | A::OpenBeside(_)
-        | A::SplitTab(..)
-        | A::SplitAndMove(_)
         | A::MoveTab(..)
-        | A::OpenInNewWindow(_)
-        | A::TabInNewWindow { .. }
         | A::GroupInNewWindow { .. }
         | A::TransferToGroup { .. } => return None,
     })
