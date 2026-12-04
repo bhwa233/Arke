@@ -1,6 +1,6 @@
 # Builds the Windows x64 portable exe and Inno Setup installer on every push to main
-# (and on manual dispatch), uploading dist/ as a workflow artifact without requiring
-# upstream release signing keys.
+# (and on manual dispatch), uploads dist/ as a workflow artifact, and updates the
+# rolling `latest-main` GitHub Release without requiring upstream signing keys.
 name: build installer
 
 on:
@@ -52,3 +52,50 @@ jobs:
           path: dist/
           if-no-files-found: error
           retention-days: 30
+
+  release:
+    name: update rolling release
+    needs: [build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: arke-windows-x64-installer
+          path: dist
+      - name: publish rolling GitHub Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+          TAG: latest-main
+        run: |
+          set -euo pipefail
+          short_sha="${SHA:0:7}"
+          title="Arke Latest (${short_sha})"
+          notes_file=""
+          for f in dist/arke-*.md; do
+            if [ -s "$f" ]; then
+              notes_file="$f"
+              break
+            fi
+          done
+          notes="Automated build from \`main\` commit \`${short_sha}\`."
+          if [ -n "$notes_file" ]; then
+            notes="${notes}"$'\n\n'"$(cat "$notes_file")"
+          fi
+
+          if gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1; then
+            gh api -X PATCH "repos/${REPO}/git/refs/tags/${TAG}" -f sha="$SHA" -F force=true >/dev/null
+            gh release view "$TAG" --repo "$REPO" --json assets --jq '.assets[].name' | while IFS= read -r asset; do
+              if [ -n "$asset" ]; then
+                gh release delete-asset "$TAG" "$asset" --repo "$REPO" --yes
+              fi
+            done
+            gh release edit "$TAG" --repo "$REPO" --title "$title" --notes "$notes" --prerelease
+            gh release upload "$TAG" dist/* --repo "$REPO" --clobber
+          else
+            gh release create "$TAG" dist/* --repo "$REPO" --target "$SHA" --title "$title" --notes "$notes" --prerelease
+          fi
