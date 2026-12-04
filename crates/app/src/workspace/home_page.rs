@@ -55,7 +55,9 @@ impl super::sidebar::Sidebar {
             .flex_none()
             .h(theme::h_row_side())
             .mt(lead)
-            .mx(theme::s_8())
+            // The places and tabs' left edge, so its icon and text line up with theirs (#686).
+            .ml(theme::s_12())
+            .mr(theme::s_8())
             .mb(theme::s_4())
             .pl(theme::s_8())
             .flex()
@@ -275,20 +277,6 @@ impl Workspace {
         cx.notify();
     }
 
-    /// What a folder tile on Home does (tests drive it without the page's own events).
-    #[cfg(test)]
-    pub(super) fn home_opens_folder(
-        &mut self,
-        path: std::path::PathBuf,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if let Some(page) = self.home_here() {
-            let view = page.view.clone();
-            self.on_home_event(&view, &HomeEvent::OpenFolder(path), window, cx);
-        }
-    }
-
     pub(super) fn close_home(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(page) = self.take_home_here() {
             self.dismiss_page(&page.owner, window, cx);
@@ -493,21 +481,6 @@ impl Workspace {
         }
     }
 
-    /// Recent files the Home page lists (`None` while loading or closed).
-    #[cfg(test)]
-    pub(crate) fn home_recent_for_test(&self, cx: &App) -> Option<Vec<std::path::PathBuf>> {
-        self.home_here()?.view.read(cx).recent_for_test()
-    }
-
-    /// The favorites Home lists, as `(path, name)` (`None` while closed).
-    #[cfg(test)]
-    pub(crate) fn home_favorites_for_test(
-        &self,
-        cx: &App,
-    ) -> Option<Vec<(std::path::PathBuf, String)>> {
-        Some(self.home_here()?.view.read(cx).favorites_for_test())
-    }
-
     /// Home's favorite card `path` during a drag: whether it is the one lifted, and where it
     /// slides in from (`None` while closed).
     #[cfg(test)]
@@ -517,19 +490,6 @@ impl Workspace {
         cx: &App,
     ) -> Option<(bool, Option<(f32, f32)>)> {
         Some(self.home_here()?.view.read(cx).card_drag_for_test(path))
-    }
-
-    /// The card under Home's keyboard cursor (`None` while closed or with no ring and nothing
-    /// picked).
-    #[cfg(test)]
-    pub(crate) fn home_cursor_for_test(&self, cx: &App) -> Option<String> {
-        self.home_here()?.view.read(cx).cursor_for_test()
-    }
-
-    /// Whether Home draws its recent files section (tests).
-    #[cfg(test)]
-    pub(crate) fn home_recent_shown_for_test(&self, cx: &App) -> Option<bool> {
-        Some(self.home_here()?.view.read(cx).recent_shown_for_test())
     }
 
     /// Home page for the content area, or `None` when closed.

@@ -103,6 +103,24 @@ fn shows(cx: &mut VisualTestContext, label: &str) -> bool {
     cx.debug_bounds(id).is_some()
 }
 
+/// The rows the sidebar marks as the current folder ("selected" for a screen reader).
+fn marked(cx: &mut VisualTestContext) -> Vec<String> {
+    screen::connect(cx);
+    screen::Screen::read(cx)
+        .with_role("TreeItem")
+        .filter(|n| n.selected() == Some(true))
+        .map(|n| n.label().to_owned())
+        .collect()
+}
+
+/// A click on the chevron drawn as `selector` (`chev-<depth>-<path>`, `fchev-` under the
+/// favorites list), once the row is drawn.
+fn click_chevron(cx: &mut VisualTestContext, selector: &str) {
+    let selector: &'static str = selector.to_owned().leak();
+    settle(cx, selector, |cx| cx.debug_bounds(selector).is_some());
+    click_drawn(cx, selector);
+}
+
 fn expanded(ws: &Entity<Workspace>, cx: &mut VisualTestContext, path: &str) -> bool {
     ws.update(cx, |ws, cx| {
         ws.sidebar().read(cx).tree().is_open(Path::new(path), false)
@@ -207,7 +225,10 @@ fn double_clicking_a_tree_row_expands_it(cx: &mut TestAppContext) {
 /// closes again once the folder is elsewhere, while folders the user opened stay open.
 #[gpui::test]
 fn the_tree_follows_the_current_folder(cx: &mut TestAppContext) {
-    let (ws, cx) = window(cx);
+    // `music` has a subfolder, so its row has a chevron to open it with.
+    let fs = fs();
+    fs.insert_dir(r"C:\music\jazz", Vec::new());
+    let (ws, cx) = window_at(cx, fs, r"C:\work");
     settle(cx, "the drive opens to work", |cx| {
         expanded(&ws, cx, r"C:\") && shows(cx, "work")
     });
@@ -215,11 +236,7 @@ fn the_tree_follows_the_current_folder(cx: &mut TestAppContext) {
         !expanded(&ws, cx, r"C:\work"),
         "the current folder itself stays closed"
     );
-    assert_eq!(
-        ws.update(cx, |ws, cx| ws.sidebar_here_for_test(cx)),
-        Some(PathBuf::from(r"C:\work")),
-        "and is the one marked"
-    );
+    assert_eq!(marked(cx), ["work"], "and is the one marked");
 
     open(&ws, cx, r"C:\work\reports\2026");
     settle(cx, "the tree opens down to 2026", |cx| {
@@ -227,9 +244,7 @@ fn the_tree_follows_the_current_folder(cx: &mut TestAppContext) {
     });
 
     // A folder the user opens is theirs.
-    ws.update(cx, |ws, cx| {
-        ws.toggle_expand_for_test(PathBuf::from(r"C:\music"), cx);
-    });
+    click_chevron(cx, r"chev-1-C:\music");
     assert!(expanded(&ws, cx, r"C:\music"));
 
     // Back on a folder right under the drive: what the tree opened for 2026 closes.
@@ -253,9 +268,7 @@ fn the_tree_follows_the_current_folder(cx: &mut TestAppContext) {
 fn closing_a_followed_branch_is_left_alone(cx: &mut TestAppContext) {
     let (ws, cx) = window(cx);
     settle(cx, "the drive opens", |cx| expanded(&ws, cx, r"C:\"));
-    ws.update(cx, |ws, cx| {
-        ws.toggle_expand_for_test(PathBuf::from(r"C:\"), cx);
-    });
+    click_chevron(cx, r"chev-0-C:\");
     for _ in 0..5 {
         refresh(cx);
     }
@@ -486,9 +499,7 @@ fn the_tree_does_not_follow_until_the_menu_turns_it_on(cx: &mut TestAppContext) 
     open_space_menu(cx);
     let (ix, checked) = follow_row(&ws, cx);
     assert!(!checked, "off, so no check");
-    ws.update_in(cx, |ws, window, cx| {
-        ws.pick_menu_row_for_test(ix, window, cx);
-    });
+    side_menus::pick_row(cx, ix);
     settle(cx, "the tree opens to 2026", |cx| {
         expanded(&ws, cx, r"C:\work\reports")
     });
@@ -514,9 +525,7 @@ fn turning_following_off_from_the_menu_leaves_the_tree(cx: &mut TestAppContext) 
     open_space_menu(cx);
     let (ix, checked) = follow_row(&ws, cx);
     assert!(checked, "on, so checked");
-    ws.update_in(cx, |ws, window, cx| {
-        ws.pick_menu_row_for_test(ix, window, cx);
-    });
+    side_menus::pick_row(cx, ix);
     refresh(cx);
     assert!(!follow_setting(cx));
     assert!(expanded(&ws, cx, r"C:\work") && expanded(&ws, cx, r"C:\work\reports"));
@@ -611,15 +620,18 @@ fn a_favorite_and_its_twin_under_this_pc_open_on_their_own(cx: &mut TestAppConte
     let (ws, cx) = window_following(cx, fs(), r"C:\music", false);
     change(cx, |st| st.pinned = vec![PathBuf::from(r"C:\work")]);
     refresh(cx);
-    let work = || PathBuf::from(r"C:\work");
-    ws.update(cx, |ws, cx| ws.toggle_favorite_expand_for_test(work(), cx));
+    // The drive open, so This PC draws a row for `work` too.
+    if !expanded(&ws, cx, r"C:\") {
+        click_chevron(cx, r"chev-0-C:\");
+    }
+    click_chevron(cx, r"fchev-0-C:\work");
     assert!(favorite_expanded(&ws, cx, r"C:\work"));
     assert!(!expanded(&ws, cx, r"C:\work"), "This PC's row stays closed");
 
-    ws.update(cx, |ws, cx| ws.toggle_expand_for_test(work(), cx));
+    click_chevron(cx, r"chev-1-C:\work");
     assert!(favorite_expanded(&ws, cx, r"C:\work") && expanded(&ws, cx, r"C:\work"));
 
-    ws.update(cx, |ws, cx| ws.toggle_favorite_expand_for_test(work(), cx));
+    click_chevron(cx, r"fchev-0-C:\work");
     assert!(!favorite_expanded(&ws, cx, r"C:\work"));
     assert!(
         expanded(&ws, cx, r"C:\work"),

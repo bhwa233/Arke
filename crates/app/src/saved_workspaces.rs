@@ -388,6 +388,7 @@ mod tests {
             synced: false,
             home: false,
             page: None,
+            other: serde_json::Map::new(),
         }
     }
 

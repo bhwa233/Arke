@@ -20,9 +20,33 @@ fn refresh(cx: &mut VisualTestContext) {
     }
 }
 
-fn listed(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> Vec<(PathBuf, String)> {
-    ws.update(cx, |ws, cx| ws.home_favorites_for_test(cx))
-        .expect("Home is open")
+/// The favorite cards Home shows, in order, as `(folder, name)`: the name a screen reader reads,
+/// the folder from the card's id (`home-quick-<path>`).
+fn listed(_ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> Vec<(PathBuf, String)> {
+    screen::connect(cx);
+    let screen = screen::Screen::read(cx);
+    assert!(
+        screen
+            .with_role("Heading")
+            .any(|n| n.label() == t!("home.drives")),
+        "Home is open"
+    );
+    screen
+        .in_order()
+        .into_iter()
+        .filter(|n| n.role() == "Button")
+        .filter_map(|n| {
+            // The id as GPUI prints it: `Name("home-quick-C:\\w\\a")`.
+            let path = n
+                .element()
+                .strip_prefix("Name(\"home-quick-")?
+                .strip_suffix("\")")?;
+            Some((
+                PathBuf::from(path.replace("\\\\", "\\")),
+                n.label().to_owned(),
+            ))
+        })
+        .collect()
 }
 
 /// Home lists the sidebar's favorites in its order with the names given to them, and follows
@@ -43,9 +67,7 @@ fn home_lists_the_sidebar_favorites(cx: &mut TestAppContext) {
         st.favorite_names
             .insert(crate::place_names::key(&p("a")), "Alpha".to_owned());
     });
-    ws.update_in(cx, |ws, window, cx| {
-        ws.open_home_for_test(false, window, cx);
-    });
+    open_home(cx, false);
     refresh(cx);
     assert_eq!(
         listed(&ws, cx),
@@ -77,9 +99,7 @@ fn home_favorites_reorder_by_drag(cx: &mut TestAppContext) {
     let view = ws.update(cx, |ws, _| ws.active_view().clone());
     wait_until(cx, &view, "load", loaded(r"C:\w"));
     change(cx, |st| st.favorites = Some(vec![p("a"), p("b"), p("c")]));
-    ws.update_in(cx, |ws, window, cx| {
-        ws.open_home_for_test(false, window, cx);
-    });
+    open_home(cx, false);
     refresh(cx);
     let card = |cx: &mut VisualTestContext, name: &str| {
         let selector: &'static str = format!("home-favorite {name}").leak();
@@ -142,19 +162,16 @@ fn home_cards_follow_the_single_click_setting(cx: &mut TestAppContext) {
         });
         cx.run_until_parked();
     };
-    let home_open = |ws: &Entity<Workspace>, cx: &mut VisualTestContext| {
-        ws.update(cx, |ws, cx| ws.home_favorites_for_test(cx))
-            .is_some()
+    let home_open = |_: &Entity<Workspace>, cx: &mut VisualTestContext| {
+        shown_page(cx) == Some(t!("home.title").into_owned())
     };
     let open_home = |ws: &Entity<Workspace>, cx: &mut VisualTestContext| {
-        ws.update_in(cx, |ws, window, cx| {
-            ws.open_home_for_test(false, window, cx);
-        });
+        open_home(cx, false);
         refresh(cx);
         assert!(home_open(ws, cx), "Home is open");
     };
 
-    crate::prefs::apply(&Settings::default());
+    cx.update(|_, cx| crate::prefs::apply(&Settings::default(), cx));
     open_home(&ws, cx);
     click(cx, 1);
     assert!(
@@ -170,15 +187,20 @@ fn home_cards_follow_the_single_click_setting(cx: &mut TestAppContext) {
     );
     wait_until(cx, &view, "folder", loaded(r"C:\w\a"));
 
-    crate::prefs::apply(&Settings {
-        single_click: true,
-        ..Settings::default()
+    cx.update(|_, cx| {
+        crate::prefs::apply(
+            &Settings {
+                single_click: true,
+                ..Settings::default()
+            },
+            cx,
+        );
     });
     open_home(&ws, cx);
     click(cx, 1);
     assert!(!home_open(&ws, cx), "single-click mode: one click opens");
     wait_until(cx, &view, "folder", loaded(r"C:\w\a"));
-    crate::prefs::apply(&Settings::default());
+    cx.update(|_, cx| crate::prefs::apply(&Settings::default(), cx));
 }
 
 /// Hiding the sidebar's Favorites section takes Home's favorite cards with it (#539), showing it
@@ -193,9 +215,7 @@ fn home_follows_hidden_favorites(cx: &mut TestAppContext) {
     let view = ws.update(cx, |ws, _| ws.active_view().clone());
     wait_until(cx, &view, "load", loaded(r"C:\w"));
     change(cx, |st| st.favorites = Some(vec![p("a")]));
-    ws.update_in(cx, |ws, window, cx| {
-        ws.open_home_for_test(false, window, cx);
-    });
+    open_home(cx, false);
     refresh(cx);
     let card_drawn = |cx: &mut VisualTestContext| cx.debug_bounds("home-favorite a").is_some();
     assert!(card_drawn(cx), "the card is shown");
@@ -228,9 +248,7 @@ fn home_cards_reorder_like_the_tiles(cx: &mut TestAppContext) {
     let view = ws.update(cx, |ws, _| ws.active_view().clone());
     wait_until(cx, &view, "load", loaded(r"C:\w"));
     change(cx, |st| st.favorites = Some(vec![p("a"), p("b")]));
-    ws.update_in(cx, |ws, window, cx| {
-        ws.open_home_for_test(false, window, cx);
-    });
+    open_home(cx, false);
     refresh(cx);
     let a = cx.debug_bounds("home-favorite a").expect("card a");
     let b = cx.debug_bounds("home-favorite b").expect("card b");

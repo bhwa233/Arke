@@ -348,12 +348,6 @@ fn matching<'a>(names: impl IntoIterator<Item = (&'a str, bool)>, prefix: &str) 
 }
 
 impl Explorer {
-    /// A path is being typed in the path bar.
-    #[cfg(test)]
-    pub(crate) const fn editing_path_for_test(&self) -> bool {
-        self.path_bar.editing
-    }
-
     // ───────────────────────── Folder menus (› and "…") ─────────────────────────
 
     /// List folders in `dir` in the background. Results go to `handle_path_folders`.
@@ -895,16 +889,6 @@ impl Explorer {
             }
         }
         (shown, total, hidden)
-    }
-
-    /// Tests: the labels of the breadcrumbs as drawn.
-    #[cfg(test)]
-    pub(crate) fn crumb_labels_for_test(&self, window: &Window) -> Vec<String> {
-        let (shown, ..) = self.shown_crumbs(false, window);
-        shown
-            .into_iter()
-            .filter_map(|(_, crumb)| crumb.map(|(label, _)| label))
-            .collect()
     }
 
     /// Levels to collapse so the breadcrumbs fit the path bar as laid out on the last frame

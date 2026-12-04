@@ -32,7 +32,7 @@ use gpui::{
 use rust_i18n::t;
 
 use super::drop_policy::Role;
-use super::view::listed_visual;
+use super::view::cells::listed_visual;
 use super::{
     AppEvent, DragPreview, DraggedFiles, DropPlace, Explorer, Look, TakesDrops as _, ViewMode,
     layout,
@@ -40,7 +40,7 @@ use super::{
 use crate::assets::Icon;
 use crate::media::MediaKey;
 use crate::prefs::ViewColumn;
-use crate::settings::Density;
+use crate::settings::{Density, KeepsUnknownKeys};
 use crate::shell::{Place, PlaceKind};
 use crate::splitter::{DragEnd, Splitter};
 use crate::theme;
@@ -370,7 +370,7 @@ impl Explorer {
         let entries = Arc::clone(&listing.model.entries);
         let dir = listing.model.path.clone();
         let here = self.current_path().map(Path::to_path_buf);
-        let shares = super::view::lists_shares(Some(&dir));
+        let shares = super::view::cells::lists_shares(Some(&dir));
         // System icons for .exe/.lnk/.ico like the middle column, loaded after it so they don't
         // compete.
         let images: Vec<Option<Arc<gpui::RenderImage>>> = if self.media_ok(&dir, cx) {
@@ -402,7 +402,7 @@ impl Explorer {
                 let is_dir = entry.is_dir_like();
                 let name: Arc<str> = Arc::clone(&entry.name);
                 let parent = dir.clone();
-                let shown = super::view::shown_name(entry, show_ext);
+                let shown = super::view::cells::shown_name(entry, show_ext);
                 let cut = name_width(window, &shown) > width - parent_row_chrome(is_dir);
                 let drop_to = is_dir.then(|| path.clone());
                 div()
@@ -441,6 +441,7 @@ impl Explorer {
                         images.get(ix - start).cloned().flatten(),
                         theme::icon(),
                         theme::icon(),
+                        self.measured.ui_scale,
                     ))
                     .child(
                         div()
@@ -610,7 +611,7 @@ impl Explorer {
                 .model
                 .entries
                 .iter()
-                .map(|e| super::view::shown_name(e, self.display.show_extensions))
+                .map(|e| super::view::cells::shown_name(e, self.display.show_extensions))
                 .collect(),
             None => self
                 .column_drives()
@@ -665,7 +666,7 @@ impl Explorer {
         cx: &mut Context<Self>,
     ) {
         let width = width.clamp(layout::view_column_min(), self.view_column_room(col));
-        crate::prefs::set_view_column_width(col, Some(width));
+        crate::prefs::set_view_column_width(col, Some(width), cx);
         self.column_view.resized = Some(col);
         cx.notify();
     }
@@ -684,7 +685,7 @@ impl Explorer {
             ViewColumn::Current => self.view().map_or_else(Vec::new, |entries| {
                 entries
                     .iter()
-                    .map(|e| super::view::shown_name(e, show_ext))
+                    .map(|e| super::view::cells::shown_name(e, show_ext))
                     .collect()
             }),
         };
@@ -707,7 +708,7 @@ impl Explorer {
             .clamp(layout::view_column_min(), layout::view_column_fit_max())
             .min(self.view_column_room(col));
         log::info!("column view fit: {col:?} {width:?}");
-        crate::prefs::set_view_column_width(col, Some(width));
+        crate::prefs::set_view_column_width(col, Some(width), cx);
         self.column_view.resized = Some(col);
         self.save_view_column_widths(cx);
     }
@@ -720,7 +721,14 @@ impl Explorer {
         let widths = crate::prefs::stored_view_column_widths();
         log::info!("column view widths: {widths:?}");
         crate::settings::SettingsStore::global(cx).update(cx, |store, cx| {
-            store.update(|st| st.column_view_widths = widths, cx);
+            store.update(
+                |st| {
+                    let mut widths = widths;
+                    widths.keep_unknown_keys_of(Some(&st.column_view_widths));
+                    st.column_view_widths = widths;
+                },
+                cx,
+            );
         });
         cx.notify();
     }
@@ -764,7 +772,7 @@ impl Explorer {
                 }
                 name_width(
                     window,
-                    &super::view::shown_name(entry, self.display.show_extensions),
+                    &super::view::cells::shown_name(entry, self.display.show_extensions),
                 ) > room
             })
             .collect()
@@ -877,7 +885,7 @@ fn parent_failed(column: Div, dir: &Path, reason: &str) -> AnyElement {
 /// The parent column when its folder lists nothing (all hidden, or a server without shares),
 /// like the list's empty state.
 fn parent_empty(column: Div, dir: &Path) -> AnyElement {
-    let state = if super::view::lists_shares(Some(dir)) {
+    let state = if super::view::cells::lists_shares(Some(dir)) {
         Explorer::empty_state(
             crate::assets::tinted(Icon::NetDrive, theme::icon_empty(), theme::text_subtle()),
             t!("list.no_shares").into_owned(),
@@ -1003,11 +1011,5 @@ impl Explorer {
             .as_ref()
             .and_then(|c| c.listing.as_ref())
             .map(|l| l.model.path.clone())
-    }
-
-    /// Which of the current column's names are cut off (and get a tooltip).
-    pub(crate) fn current_name_tips_for_test(&self, window: &Window) -> Vec<bool> {
-        let len = self.view().map_or(0, |v| v.len());
-        self.column_name_tips(0..len, window)
     }
 }

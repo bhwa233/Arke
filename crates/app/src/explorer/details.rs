@@ -27,7 +27,7 @@ use gpui::{
     SharedString, Window, div, prelude::*, px, svg,
 };
 
-use super::view::{date_cell, size_cell};
+use super::view::cells::{date_cell, size_cell};
 use super::{AppEvent, Explorer, ViewMode, layout, spawn_thread};
 use crate::a11y::A11yExt as _;
 use crate::assets::Icon;
@@ -503,7 +503,7 @@ impl Explorer {
     fn autofit_column(&mut self, col: Col, window: &Window, cx: &mut Context<Self>) {
         let width = self.content_width(col, window);
         log::info!("column fit: {col:?} {width:?}");
-        crate::prefs::set_width(col, width);
+        crate::prefs::set_width(col, width, cx);
         self.details.resized = true;
         self.save_column_widths(cx);
     }
@@ -597,7 +597,8 @@ impl Explorer {
                     )
                 }
                 Col::Size => {
-                    let text = super::view::size_text(entry, self.folder_size(&entry.name)).0;
+                    let text =
+                        super::view::cells::size_text(entry, self.folder_size(&entry.name)).0;
                     text_w(&text, theme::fs_14())
                 }
                 Col::Type => text_w(&arke_core::format::type_label(entry), theme::fs_12()),
@@ -637,7 +638,7 @@ impl Explorer {
                 Col::Name => self.name_lead(None) + text_w(&entry.name, theme::fs_14()),
                 Col::Modified => text_w(&self.date_text(entry.modified, true), theme::fs_12()),
                 Col::Location => text_w(
-                    &super::view::hit_location(base.as_deref(), hit),
+                    &super::view::cells::hit_location(base.as_deref(), hit),
                     theme::fs_12(),
                 ),
                 Col::Size if !entry.is_dir_like() => {
@@ -776,11 +777,18 @@ impl Explorer {
         cx.notify();
     }
 
-    /// Tests: the Link target column's text for `name` (`None` while reading or unknown).
-    #[cfg(test)]
-    pub(crate) fn link_target_for_test(&self, name: &str) -> Option<String> {
-        match self.details.link_targets.targets.get(name) {
-            Some(LinkState::Known(t)) => Some(t.to_string()),
+    /// The Link target column's text for `entry`, which a screen reader reads with its row as it
+    /// reads the other columns: the target once read, while the column is shown.
+    pub(super) fn link_target_text(&self, entry: &Entry) -> Option<SharedString> {
+        if !Col::LinkTarget.shown()
+            || self.view_mode != ViewMode::Details
+            || self.search.mode
+            || !entry.is_link()
+        {
+            return None;
+        }
+        match self.details.link_targets.targets.get(&entry.name) {
+            Some(LinkState::Known(target)) => Some(target.clone()),
             _ => None,
         }
     }
@@ -807,15 +815,6 @@ impl Explorer {
     #[cfg(test)]
     pub(crate) fn row_width_for_test(&self) -> Option<Pixels> {
         self.measured.cols.map(|c| c.row)
-    }
-
-    /// Tests: header labels left to right, with each sort key's place and direction.
-    #[cfg(test)]
-    pub(crate) fn header_for_test(&self) -> Vec<(Col, Option<(usize, bool)>)> {
-        std::iter::once(Col::Name)
-            .chain(self.detail_columns())
-            .map(|col| (col, col.sort_column().and_then(|c| self.sort.key_of(c))))
-            .collect()
     }
 }
 
@@ -977,7 +976,7 @@ impl Explorer {
                 if let Some((c, from, start)) = this.details.drag
                     && c == col
                 {
-                    crate::prefs::set_width(col, Some(start + e.position.x - from));
+                    crate::prefs::set_width(col, Some(start + e.position.x - from), cx);
                     this.details.resized = true;
                     cx.notify();
                 }

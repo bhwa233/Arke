@@ -124,17 +124,6 @@ impl SettingsPanel {
             store.update(|s| commands::assign(&mut s.shortcuts, id, &chord, swap), cx);
         });
     }
-
-    #[cfg(test)]
-    pub(crate) fn shortcuts_search_for_test(&self) -> Entity<TextInput> {
-        self.shortcuts.search.clone()
-    }
-
-    #[cfg(test)]
-    pub(crate) fn shortcut_recording_for_test(&self) -> Option<(&'static str, bool)> {
-        let recording = self.shortcuts.recording.as_ref()?;
-        Some((recording.id, recording.conflict.is_some()))
-    }
 }
 
 fn button(
@@ -165,8 +154,12 @@ pub(super) fn section(
         let texts: Vec<String> = all
             .iter()
             .map(|(_, c)| {
-                let key = commands::shown_key(c, overrides).unwrap_or_default();
-                format!("{} {key}", c.label())
+                // Every key the row shows, so a command is found by its second key too.
+                let keys: Vec<String> = commands::keys_of(c, overrides)
+                    .iter()
+                    .map(|k| commands::display(k))
+                    .collect();
+                format!("{} {}", c.label(), keys.join(" "))
             })
             .collect();
         arke_core::filter::rank_paths(&texts, &query)
@@ -176,6 +169,7 @@ pub(super) fn section(
     };
 
     let field = crate::components::field(&page.search, window, cx)
+        .debug_selector(|| "shortcuts-search".to_owned())
         .flex_1()
         .min_w_0();
     let reset_all = (!overrides.is_empty()).then(|| {

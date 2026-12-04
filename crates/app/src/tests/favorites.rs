@@ -132,12 +132,24 @@ fn hover_for_tooltip(cx: &mut VisualTestContext, at: Point<Pixels>) {
     refresh(cx);
 }
 
-/// Starts renaming the favorite from its menu, types `name` and presses Enter.
-fn rename(ws: &Entity<Workspace>, cx: &mut VisualTestContext, path: &Path, name: &str) {
-    ws.update_in(cx, |ws, window, cx| {
-        ws.rename_favorite_from_menu_for_test(path, window, cx);
-    });
+/// Picks "Rename" in a favorite's menu, opened with a right click on what is drawn as `selector`
+/// (its tile or list row).
+fn rename_from_menu(cx: &mut VisualTestContext, selector: &str) {
+    side_menus::right_click(cx, selector);
+    side_menus::pick(cx, &t!("menu.rename"));
     refresh(cx);
+}
+
+/// Starts renaming the favorite at `path`, drawn as `selector`, from its menu, types `name` and
+/// presses Enter.
+fn rename(
+    ws: &Entity<Workspace>,
+    cx: &mut VisualTestContext,
+    path: &Path,
+    selector: &str,
+    name: &str,
+) {
+    rename_from_menu(cx, selector);
     let input = ws
         .update(cx, |ws, cx| ws.sidebar().read(cx).favorite_rename_box(path))
         .expect("the box is open");
@@ -394,7 +406,7 @@ fn a_dragged_tile_leaves_a_gap_and_settles_into_it(cx: &mut TestAppContext) {
 /// A tile being renamed shows no tooltip: the full path would cover the box.
 #[gpui::test]
 fn a_tile_being_renamed_has_no_tooltip(cx: &mut TestAppContext) {
-    let (ws, cx) = window(cx);
+    let (_ws, cx) = window(cx);
     change(cx, |st| st.favorites = Some(vec![p("a"), p("b")]));
     refresh(cx);
     let tile = bounds(cx, "tile-slot-0");
@@ -405,10 +417,7 @@ fn a_tile_being_renamed_has_no_tooltip(cx: &mut TestAppContext) {
     cx.simulate_mouse_move(point(px(900.), px(600.)), None, Modifiers::none());
     refresh(cx);
 
-    ws.update_in(cx, |ws, window, cx| {
-        ws.rename_favorite_from_menu_for_test(&p("a"), window, cx);
-    });
-    refresh(cx);
+    rename_from_menu(cx, "tile-slot-0");
     assert!(drawn(cx, "place-rename-box"));
     hover_for_tooltip(cx, at);
     assert!(!drawn(cx, "tooltip-card"), "not over the box");
@@ -441,8 +450,10 @@ fn a_favorite_is_renamed_where_it_shows(cx: &mut TestAppContext) {
         st.pinned = vec![p("c")];
     });
     refresh(cx);
-    for path in [p("a"), p("c")] {
-        let labels = ws.update(cx, |ws, cx| ws.favorite_menu_labels_for_test(&path, cx));
+    // A tile, then a list row.
+    for (path, drawn_as) in [(p("a"), "tile-slot-0"), (p("c"), "pin-row-0")] {
+        side_menus::right_click(cx, drawn_as);
+        let labels = side_menus::labels(cx).expect("its menu opens");
         assert!(
             labels.contains(&t!("menu.rename").into_owned()),
             "{path:?}: {labels:?}"
@@ -454,10 +465,7 @@ fn a_favorite_is_renamed_where_it_shows(cx: &mut TestAppContext) {
     }
 
     // The box takes the tile's name, which it starts with.
-    ws.update_in(cx, |ws, window, cx| {
-        ws.rename_favorite_from_menu_for_test(&p("a"), window, cx);
-    });
-    refresh(cx);
+    rename_from_menu(cx, "tile-slot-0");
     let input = ws
         .update(cx, |ws, cx| {
             ws.sidebar().read(cx).favorite_rename_box(&p("a"))
@@ -488,12 +496,12 @@ fn a_favorite_is_renamed_where_it_shows(cx: &mut TestAppContext) {
     assert_eq!(view.read_with(cx, |v, _| v.tab_title().to_string()), "a");
 
     // A list entry too.
-    rename(&ws, cx, &p("c"), "Gamma");
+    rename(&ws, cx, &p("c"), "pin-row-0", "Gamma");
     assert!(drawn(cx, "sidebar Gamma"));
     assert!(!drawn(cx, "sidebar c"));
 
     // Empty brings the folder's name back.
-    rename(&ws, cx, &p("a"), "");
+    rename(&ws, cx, &p("a"), "tile-slot-0", "");
     assert!(drawn(cx, "tile a"));
     assert_eq!(current(cx).favorite_names.len(), 1);
 
@@ -508,10 +516,7 @@ fn escape_keeps_the_favorites_name(cx: &mut TestAppContext) {
     let (ws, cx) = window(cx);
     change(cx, |st| st.favorites = Some(vec![p("a")]));
     refresh(cx);
-    ws.update_in(cx, |ws, window, cx| {
-        ws.rename_favorite_from_menu_for_test(&p("a"), window, cx);
-    });
-    refresh(cx);
+    rename_from_menu(cx, "tile-slot-0");
     let input = ws
         .update(cx, |ws, cx| {
             ws.sidebar().read(cx).favorite_rename_box(&p("a"))
@@ -533,8 +538,8 @@ fn escape_keeps_the_favorites_name(cx: &mut TestAppContext) {
 fn unpinning_the_recycle_bin_says_it_is_on_home(cx: &mut TestAppContext) {
     let (ws, cx) = window(cx);
     assert!(current(cx).recycle_pinned);
-    ws.update_in(cx, Workspace::unpin_recycle_for_test);
-    cx.run_until_parked();
+    side_menus::right_click(cx, "recycle-drop");
+    side_menus::pick(cx, &t!("sidebar.remove_favorite"));
     assert!(!current(cx).recycle_pinned);
     let view = ws.update(cx, |ws, _| ws.active_view().clone());
     assert_eq!(
@@ -1080,20 +1085,29 @@ const FOLDER_TAIL: [&str; 5] = [
 /// favorite has the same rows without it, and Ctrl+click shows on "Open in new tab".
 #[gpui::test]
 fn folder_menus_match_wherever_the_folder_is(cx: &mut TestAppContext) {
-    let (ws, cx) = window(cx);
+    let (_ws, cx) = window(cx);
     change(cx, |st| {
         st.favorites = Some(vec![p("a"), p("b")]);
-        st.pinned = vec![p("c")];
+        st.pinned = vec![p("c"), PathBuf::from(r"C:\w")];
     });
     refresh(cx);
-    let menu = |ws: &Entity<Workspace>,
-                cx: &mut VisualTestContext,
-                path: PathBuf,
-                depth: Option<usize>,
-                home: bool| {
-        ws.update(cx, |ws, cx| {
-            ws.folder_menu_drawn_for_test(&path, depth, home, cx)
-        })
+    // `C:\w` opened in the list, so its folder `d` has a row in the tree. Before any menu is
+    // open, which would take the click.
+    click_drawn(cx, r"fchev-0-C:\w");
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while !drawn(cx, "sidebar d") {
+        assert!(std::time::Instant::now() < deadline, "w never listed d");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        refresh(cx);
+    }
+    // The menu a right click on what is drawn as `selector` opens, as drawn.
+    let menu = |cx: &mut VisualTestContext, selector: &str| {
+        side_menus::right_click(cx, selector);
+        // A menu still open from before may take the press to close.
+        if side_menus::labels(cx).is_none() {
+            side_menus::right_click(cx, selector);
+        }
+        side_menus::drawn(cx).expect("a menu opens")
     };
     let open = [
         "sidebar.open_in_new_tab|menu.ctrl_click",
@@ -1115,9 +1129,9 @@ fn folder_menus_match_wherever_the_folder_is(cx: &mut TestAppContext) {
         "sidebar.move_to_list",
         "menu.rename",
     ]);
-    assert_eq!(menu(&ws, cx, p("a"), None, false), tile, "a tile");
+    assert_eq!(menu(cx, "tile-slot-0"), tile, "a tile");
     assert_eq!(
-        menu(&ws, cx, p("c"), None, false),
+        menu(cx, "pin-row-0"),
         with(&[
             "sidebar.remove_favorite",
             "sidebar.move_to_tiles",
@@ -1125,8 +1139,16 @@ fn folder_menus_match_wherever_the_folder_is(cx: &mut TestAppContext) {
         ]),
         "a list row"
     );
+    // A folder in the tree: under the favorite `C:\w` (see above).
     assert_eq!(
-        menu(&ws, cx, p("a"), None, true),
+        menu(cx, "sidebar d"),
+        with(&["sidebar.add_favorite"]),
+        "a folder in the tree"
+    );
+    open_home(cx, false);
+    refresh(cx);
+    assert_eq!(
+        menu(cx, "home-favorite a"),
         with(&[
             "sidebar.remove_favorite",
             "home.move_to_sidebar_list",
@@ -1134,21 +1156,16 @@ fn folder_menus_match_wherever_the_folder_is(cx: &mut TestAppContext) {
         ]),
         "a card on Home, which has no list below"
     );
-    assert_eq!(
-        menu(&ws, cx, p("d"), Some(1), false),
-        with(&["sidebar.add_favorite"]),
-        "a folder in the tree"
-    );
 
     // A right click on the tile opens that menu (built then, not when the tile is drawn).
+    // The last menu closes first, as a click elsewhere closes it.
+    click(cx, over_the_content());
+    assert_eq!(side_menus::labels(cx), None);
     let at = bounds(cx, "tile-slot-0").center();
     cx.simulate_mouse_down(at, MouseButton::Right, Modifiers::none());
     cx.simulate_mouse_up(at, MouseButton::Right, Modifiers::none());
     cx.run_until_parked();
-    assert_eq!(
-        ws.update(cx, |ws, cx| ws.open_menu_drawn_for_test(cx)),
-        Some(tile)
-    );
+    assert_eq!(side_menus::drawn(cx), Some(tile));
 }
 
 /// The tab menu shows its keys on the right, as the file list's menu does, instead of in the
@@ -1157,13 +1174,13 @@ fn folder_menus_match_wherever_the_folder_is(cx: &mut TestAppContext) {
 fn the_tab_menu_shows_its_keys_on_the_right(cx: &mut TestAppContext) {
     let (ws, cx) = window(cx);
     // Home in a tab of its own, the active one.
-    ws.update_in(cx, |ws, window, cx| ws.open_home_for_test(true, window, cx));
+    open_home(cx, true);
     cx.run_until_parked();
     assert_eq!(ws.update(cx, |ws, _| ws.active), 1);
     let close = t!("sidebar.close_tab").into_owned();
-    let active = ws.update(cx, |ws, cx| ws.tab_menu_drawn_for_test(1, cx));
+    let active = side_menus::tab_menu_drawn(cx, 1);
     assert!(active.contains(&format!("{close} [Ctrl+W]")), "{active:?}");
-    let other = ws.update(cx, |ws, cx| ws.tab_menu_drawn_for_test(0, cx));
+    let other = side_menus::tab_menu_drawn(cx, 0);
     assert!(other.contains(&close), "{other:?}");
     assert!(!other.iter().any(|row| row.contains("(Ctrl")), "{other:?}");
 }

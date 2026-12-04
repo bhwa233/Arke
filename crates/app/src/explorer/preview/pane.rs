@@ -11,7 +11,7 @@ use std::sync::Arc;
 
 use arke_core::Entry;
 use arke_core::archive::{ArchiveListing, archive_kind};
-use arke_core::filetype::{FileKind, file_kind};
+use arke_core::filetype::{FileKind, file_kind, known_kind};
 use arke_core::format::{format_size, type_label};
 use arke_core::text::TextEncoding;
 use gpui::{
@@ -26,6 +26,7 @@ use super::load::{PdfCache, gzip_summary, shows_pixel_size};
 use super::quick_look::media_loading;
 use super::zoom::{DOC_ZOOM_NORMAL, Zoom, fit_rect};
 use super::{LOADING_GRACE, PdfPage, Preview, PreviewBody, SKELETON_PULSE};
+use crate::a11y::A11yExt as _;
 use crate::scrollbar::ScrollbarDrag;
 use crate::splitter::{DragEnd, Splitter};
 use crate::theme;
@@ -104,12 +105,19 @@ pub(crate) struct PreviewPane {
     pub(crate) previewer: Previewer,
     /// Dates as the details show them (see `details.rs`), kept for the minute they were made in.
     dates: std::cell::RefCell<DateTexts>,
+    /// Redraws when the display preferences it draws from change: the boundary's place, dates
+    /// and size units.
+    _redraw: Vec<gpui::Subscription>,
 }
 
 impl gpui::EventEmitter<PreviewEvent> for PreviewPane {}
 
 impl PreviewPane {
-    pub(in crate::explorer) fn new(services: Services, events_tx: flume::Sender<AppEvent>) -> Self {
+    pub(in crate::explorer) fn new(
+        services: Services,
+        events_tx: flume::Sender<AppEvent>,
+        cx: &mut Context<Self>,
+    ) -> Self {
         Self {
             props: PreviewProps::default(),
             services,
@@ -117,6 +125,7 @@ impl PreviewPane {
             preview: None,
             previewer: Previewer::new(),
             dates: std::cell::RefCell::default(),
+            _redraw: crate::redraw::follow(crate::redraw::Stores::PREFS, cx),
         }
     }
 
@@ -404,11 +413,10 @@ impl PreviewPane {
                     .flex()
                     .items_start()
                     .gap(theme::s_12())
-                    .child(
-                        div()
-                            .flex_none()
-                            .child(kind_icon(file_kind(&preview.entry), theme::icon_lg())),
-                    )
+                    .child(div().flex_none().child(kind_icon(
+                        known_kind(&preview.path, &preview.entry),
+                        theme::icon_lg(),
+                    )))
                     .child(
                         div()
                             .debug_selector(|| "pane-name".into())
@@ -532,6 +540,8 @@ impl PreviewPane {
                     .child(t!("preview.info").into_owned()),
             )
             .children(rows.into_iter().enumerate().map(|(ix, (key, value))| {
+                // A screen reader reads each row as one line, label and value.
+                let spoken = crate::a11y::active().then(|| format!("{key}: {value}"));
                 let icon = detail_icon(&key);
                 let link = reveal && key == location;
                 let date = dates
@@ -556,6 +566,8 @@ impl PreviewPane {
                 // A label column of fixed width with the value right after it, so the eye doesn't
                 // cross the pane to pair them.
                 div()
+                    .id(("pane-info-row", ix))
+                    .when_some(spoken, |d, spoken| d.a11y_text(move || spoken))
                     .flex()
                     .items_start()
                     .gap(theme::s_12())
@@ -616,7 +628,7 @@ impl PreviewPane {
             info,
             ..
         } = &preview.body
-            && shows_pixel_size(&preview.entry)
+            && shows_pixel_size(&preview.path, &preview.entry)
         {
             rows.push((
                 t!("preview.dimensions").to_string(),
@@ -786,7 +798,7 @@ impl PreviewPane {
                 .text_size(theme::fs_12())
                 .text_color(theme::text_subtle())
                 .child(kind_icon(
-                    file_kind(&preview.entry),
+                    known_kind(&preview.path, &preview.entry),
                     crate::theme::scaled_px(64.),
                 ))
                 .child(div().text_center().child(gzip_summary(inner)))
@@ -808,8 +820,8 @@ impl PreviewPane {
                 super::office::sheet_grid(view, false, scroll, Some(bars))
             }
             PreviewBody::Slides(view) => super::office::slides_pane(view),
-            PreviewBody::Loading(since) if media_loading(&preview.entry) => {
-                media_placeholder(*since, &preview.entry)
+            PreviewBody::Loading(since) if media_loading(&preview.path, &preview.entry) => {
+                media_placeholder(*since, &preview.path, &preview.entry)
             }
             PreviewBody::Loading(since) => loading_skeleton(*since),
             PreviewBody::Cloud => div()
@@ -840,7 +852,7 @@ impl PreviewPane {
                 .text_size(theme::fs_12())
                 .text_color(theme::text_subtle())
                 .child(kind_icon(
-                    file_kind(&preview.entry),
+                    known_kind(&preview.path, &preview.entry),
                     crate::theme::scaled_px(32.),
                 ))
                 .child(div().text_center().child(reason.clone()))
@@ -851,7 +863,7 @@ impl PreviewPane {
                 .items_center()
                 .justify_center()
                 .child(kind_icon(
-                    file_kind(&preview.entry),
+                    known_kind(&preview.path, &preview.entry),
                     crate::theme::scaled_px(64.),
                 ))
                 .into_any_element(),
@@ -1138,7 +1150,7 @@ impl PreviewPane {
             }))
             .on_double_click(cx.listener(|this, _: &MouseDownEvent, _, cx| {
                 cx.emit(PreviewEvent::Pressed);
-                crate::prefs::set_preview_split(None);
+                crate::prefs::set_preview_split(None, cx);
                 let mut split = this.previewer.split.get();
                 split.unsaved = true;
                 this.previewer.split.set(split);
@@ -1166,7 +1178,7 @@ impl PreviewPane {
             return;
         }
         let height = y - split.grab - split.top;
-        crate::prefs::set_preview_split(Some(f32::from(height) / f32::from(split.column)));
+        crate::prefs::set_preview_split(Some(f32::from(height) / f32::from(split.column)), cx);
         split.unsaved = true;
         self.previewer.split.set(split);
         cx.notify();
@@ -1242,7 +1254,7 @@ impl PreviewPane {
                         .items_start()
                         .gap(theme::s_8())
                         .child(div().flex_none().child(kind_icon(
-                            file_kind(&preview.entry),
+                            known_kind(&preview.path, &preview.entry),
                             crate::theme::scaled_px(20.),
                         )))
                         .child(
@@ -1277,7 +1289,7 @@ impl PreviewPane {
         // name).
         let frame_w = self.pane_frame_w();
         // PDFs get a page-shaped frame from the start, so the layout doesn't jump once it renders.
-        let paged = file_kind(&preview.entry) == FileKind::Pdf
+        let paged = known_kind(&preview.path, &preview.entry) == FileKind::Pdf
             || super::office::page_shaped(&preview.entry);
         let auto_h = if paged && !matches!(preview.body, PreviewBody::Cloud) {
             self.pdf_frame_h(frame_w)
@@ -1437,6 +1449,7 @@ impl PreviewPane {
 /// ([`PreviewPane::render_quick_look`]).
 impl Render for PreviewPane {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        crate::redraw::drawing(cx.entity_id());
         let frame = preview_frame(self.props.width).when(self.props.bordered, |frame| {
             frame.border_l_1().border_color(theme::line())
         });
@@ -1587,11 +1600,15 @@ pub(super) fn loading_skeleton(since: std::time::Instant) -> AnyElement {
 /// Loading a picture or a video frame: draw nothing for the first moment, then a blank pulsing
 /// frame that fills the media area, so the picture replaces it in place. A faint icon of the
 /// kind sits in the middle. No text.
-pub(super) fn media_placeholder(since: std::time::Instant, entry: &Entry) -> AnyElement {
+pub(super) fn media_placeholder(
+    since: std::time::Instant,
+    path: &std::path::Path,
+    entry: &Entry,
+) -> AnyElement {
     if since.elapsed() < LOADING_GRACE {
         return div().size_full().into_any_element();
     }
-    let kind = match file_kind(entry) {
+    let kind = match known_kind(path, entry) {
         FileKind::Video => FileKind::Video,
         FileKind::Image => FileKind::Image,
         _ => FileKind::Pdf,

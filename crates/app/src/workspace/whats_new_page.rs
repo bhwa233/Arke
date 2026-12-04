@@ -49,6 +49,8 @@ pub(crate) struct WhatsNewPage {
     guide: bool,
     focus: FocusHandle,
     scroll: ScrollHandle,
+    /// Redraws when the update's download moves on, and when the guide is done (its entry goes).
+    _redraw: Vec<gpui::Subscription>,
 }
 
 pub(crate) enum WhatsNewEvent {
@@ -113,6 +115,10 @@ impl WhatsNewPage {
             guide,
             focus: cx.focus_handle(),
             scroll: ScrollHandle::new(),
+            _redraw: crate::redraw::follow(
+                crate::redraw::Stores::UPDATE | crate::redraw::Stores::SETTINGS,
+                cx,
+            ),
         }
     }
 
@@ -142,28 +148,6 @@ impl WhatsNewPage {
             });
         })
         .detach();
-    }
-
-    #[cfg(test)]
-    pub(crate) fn first_notes_for_test(&self) -> Vec<Block> {
-        self.sections
-            .first()
-            .map_or_default(|s| s.release.blocks.clone())
-    }
-
-    /// Scrolls to the end of the page, where the star line is, as a reader would.
-    #[cfg(test)]
-    pub(crate) fn scroll_to_end_for_test(&self) {
-        self.scroll.scroll_to_bottom();
-    }
-
-    #[cfg(test)]
-    pub(crate) fn versions_for_test(&self) -> Vec<(String, bool)> {
-        self.sections
-            .iter()
-            .enumerate()
-            .map(|(ix, s)| (s.release.version.clone(), self.expanded.contains(&ix)))
-            .collect()
     }
 
     fn heading(&self) -> (String, Option<String>) {
@@ -388,12 +372,16 @@ impl WhatsNewPage {
     }
 }
 
-/// One line of the notes, a text node for a screen reader (see [`notes`]).
+/// One line of the notes: a heading or a text node for a screen reader (see [`notes`]).
 fn render_block(line: usize, block: &Block) -> AnyElement {
     let spoken = || block_text(block);
-    let el = div().id(("whats-new-line", line)).a11y_text(spoken);
+    let el = div().id(("whats-new-line", line));
     match block {
+        // A heading under the page's title, so a screen reader can jump between "Features" and
+        // "Fixes" as the eye does.
         Block::Heading(text) => el
+            .a11y_lazy(gpui::Role::Heading, spoken)
+            .aria_level(2)
             .pt(theme::s_8())
             .text_size(theme::fs_12())
             .font_weight(theme::FW_STRONG)
@@ -401,12 +389,14 @@ fn render_block(line: usize, block: &Block) -> AnyElement {
             .child(whats_new::plain(text))
             .into_any_element(),
         Block::Item(text) => el
+            .a11y_text(spoken)
             .flex()
             .gap(theme::s_8())
             .child(div().flex_none().text_color(theme::text_muted()).child("•"))
             .child(div().flex_1().min_w_0().child(whats_new::plain(text)))
             .into_any_element(),
         Block::Text(text) => el
+            .a11y_text(spoken)
             .pt(theme::s_4())
             .text_color(theme::text_muted())
             .child(whats_new::plain(text))
@@ -420,6 +410,7 @@ impl Render for WhatsNewPage {
         reason = "the page's layout, read top to bottom"
     )]
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        crate::redraw::drawing(cx.entity_id());
         let (title, subtitle) = self.heading();
         let sections = self.sections_shown(cx);
         let changelog = format!(

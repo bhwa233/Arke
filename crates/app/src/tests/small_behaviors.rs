@@ -6,19 +6,29 @@ use gpui::{Modifiers, MouseButton, point, px};
 use super::*;
 use crate::settings::{LastTabAction, Settings, SettingsStore};
 
-fn single_click(on: bool) {
-    crate::prefs::apply(&Settings {
-        single_click: on,
-        ..Settings::default()
+fn single_click(on: bool, cx: &TestAppContext) {
+    cx.update(|cx| {
+        crate::prefs::apply(
+            &Settings {
+                single_click: on,
+                ..Settings::default()
+            },
+            cx,
+        );
     });
 }
 
 /// Single-click mode with pointing not selecting (#46: Windows 11's File Explorer).
-fn single_click_without_pointing() {
-    crate::prefs::apply(&Settings {
-        single_click: true,
-        point_to_select: false,
-        ..Settings::default()
+fn single_click_without_pointing(cx: &TestAppContext) {
+    cx.update(|cx| {
+        crate::prefs::apply(
+            &Settings {
+                single_click: true,
+                point_to_select: false,
+                ..Settings::default()
+            },
+            cx,
+        );
     });
 }
 
@@ -39,16 +49,16 @@ fn closing_the_last_tab_can_open_home(cx: &mut TestAppContext) {
     });
     ws.update_in(cx, |ws, window, cx| ws.close_tab(0, window, cx));
     cx.run_until_parked();
-    assert_eq!(ws.update(cx, |ws, cx| ws.tab_titles_for_test(cx)).len(), 1);
+    assert_eq!(tab_names(cx).len(), 1);
     assert_eq!(
-        ws.update(cx, |ws, _| ws.shown_page_for_test()),
+        shown_page(cx),
         Some(rust_i18n::t!("home.title").into_owned()),
         "the tab shows Home"
     );
     // Closing it again while Home shows leaves it be.
     ws.update_in(cx, |ws, window, cx| ws.close_tab(0, window, cx));
     cx.run_until_parked();
-    assert_eq!(ws.update(cx, |ws, cx| ws.tab_titles_for_test(cx)).len(), 1);
+    assert_eq!(tab_names(cx).len(), 1);
 }
 
 /// Single-click mode: resting the pointer on an item selects only it and moves the cursor there;
@@ -72,12 +82,12 @@ fn resting_on_an_item_selects_it_in_single_click_mode(cx: &mut TestAppContext) {
     let selected = |cx: &mut VisualTestContext| view.update(cx, |v, _| selected_names(v));
 
     // Off: nothing happens.
-    single_click(false);
+    single_click(false, cx);
     cx.simulate_mouse_move(over(1.), None, Modifiers::none());
     rest(cx);
     assert!(selected(cx).is_empty());
 
-    single_click(true);
+    single_click(true, cx);
     // Not yet: the hover time hasn't passed.
     cx.simulate_mouse_move(over(1.), None, Modifiers::none());
     cx.run_until_parked();
@@ -102,11 +112,11 @@ fn resting_on_an_item_selects_it_in_single_click_mode(cx: &mut TestAppContext) {
     assert_eq!(selected(cx), ["c.txt"]);
 
     // Pointing set not to select (#46): resting only hovers.
-    single_click_without_pointing();
+    single_click_without_pointing(cx);
     cx.simulate_mouse_move(over(0.), None, Modifiers::none());
     rest(cx);
     assert_eq!(selected(cx), ["c.txt"]);
-    single_click(false);
+    single_click(false, cx);
 }
 
 /// Home hides the recent files when Windows' "Show recently used files" is off, and doesn't read
@@ -123,29 +133,29 @@ fn home_hides_recent_files_when_windows_does(cx: &mut TestAppContext) {
     shell
         .recent_off
         .store(true, std::sync::atomic::Ordering::Relaxed);
-    let (ws, cx) = setup_workspace_with(cx, fs, Arc::clone(&shell), r"C:\t");
-    ws.update_in(cx, |ws, window, cx| {
-        ws.open_home_for_test(false, window, cx);
-    });
+    let (_ws, cx) = setup_workspace_with(cx, fs, Arc::clone(&shell), r"C:\t");
+    screen::connect(cx);
+    open_home(cx, false);
+    let heading = |screen: &screen::Screen, title: &str| {
+        screen.with_role("Heading").any(|n| n.label() == title)
+    };
+    // The section is drawn (with "Loading") until the answer comes back, then goes.
     let deadline = Instant::now() + Duration::from_secs(20);
-    loop {
-        cx.run_until_parked();
-        if ws
-            .update(cx, |ws, cx| ws.home_recent_for_test(cx))
-            .is_some()
+    let screen = loop {
+        let screen = screen::Screen::read(cx);
+        if heading(&screen, t!("home.drives").as_ref())
+            && !heading(&screen, t!("home.recent").as_ref())
         {
-            break;
+            break screen;
         }
-        assert!(Instant::now() < deadline, "home never loaded");
+        assert!(Instant::now() < deadline, "the recent files never went");
         std::thread::sleep(Duration::from_millis(10));
-    }
-    assert_eq!(
-        ws.update(cx, |ws, cx| ws.home_recent_shown_for_test(cx)),
-        Some(false)
-    );
-    assert_eq!(
-        ws.update(cx, |ws, cx| ws.home_recent_for_test(cx)),
-        Some(Vec::new())
+    };
+    assert!(
+        !screen
+            .nodes()
+            .any(|n| n.element().contains("\"home-recent\"")),
+        "no recent file is listed"
     );
     assert_eq!(*shell.recent_limit.lock(), None, "the list wasn't read");
 }
@@ -173,11 +183,10 @@ fn ctrl_f_opens_the_search_box_in_the_default_scope(cx: &mut TestAppContext) {
                 s.update(|st| st.search_default = wanted, cx);
             });
         });
-        // Out of the box (back to the list), then Ctrl+F.
-        view.update_in(cx, |v, window, cx| {
-            v.set_scope(Scope::Here, cx);
-            v.focus_list_for_test(window, cx);
-        });
+        // Out of the box (a click on the list's empty space), then Ctrl+F.
+        view.update(cx, |v, cx| v.set_scope(Scope::Here, cx));
+        let list = view.update(cx, |v, _| v.list_bounds_for_test());
+        cx.simulate_click(list.center(), Modifiers::none());
         cx.dispatch_action(FocusFilter);
         cx.run_until_parked();
         assert_eq!(scope(cx), wanted);

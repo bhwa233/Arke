@@ -208,7 +208,8 @@ impl Workspace {
                 let Some(first) = moved.next() else {
                     return;
                 };
-                let Some(handle) = crate::open_moved_tab_window(cx, &services, first, bounds)
+                let Some(handle) =
+                    crate::app_windows::open_moved_tab_window(cx, &services, first, bounds)
                 else {
                     return;
                 };
@@ -286,7 +287,7 @@ impl Workspace {
         let services = self.services.clone();
         let bounds = Self::new_tab_window_bounds(window, cx);
         cx.defer(move |cx| {
-            let opened = crate::open_moved_tab_window(cx, &services, moved, bounds);
+            let opened = crate::app_windows::open_moved_tab_window(cx, &services, moved, bounds);
             if opened.is_some()
                 && move_tab
                 && let Some(source) = source
@@ -406,7 +407,8 @@ impl Workspace {
                     })
                     .is_ok(),
                 (None, Some(bounds)) => {
-                    crate::open_moved_tab_window(cx, &services, moved, bounds).is_some()
+                    crate::app_windows::open_moved_tab_window(cx, &services, moved, bounds)
+                        .is_some()
                 }
                 (None, None) => false,
             };
@@ -640,15 +642,6 @@ impl Workspace {
         self.remove_tab(ix);
         self.focus_active(window, cx);
         cx.notify();
-    }
-}
-
-#[cfg(test)]
-impl Workspace {
-    /// Where tab `ix` was drawn in the last frame.
-    pub(crate) fn tab_slot_for_test(&self, ix: usize) -> Option<Bounds<Pixels>> {
-        let id = self.tabs.get(ix)?.id;
-        self.tab_layout.borrow().slots.get(&id).copied()
     }
 }
 

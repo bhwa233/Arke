@@ -30,20 +30,31 @@ fn restart_as(
     cx.run_until_parked();
 }
 
-fn page_versions(
-    ws: &Entity<Workspace>,
-    cx: &mut VisualTestContext,
-) -> Option<Vec<(String, bool)>> {
-    let page = ws.update(cx, |ws, _| ws.whats_new_for_test())?;
-    Some(page.update(cx, |p, _| p.versions_for_test()))
-}
-
-fn shown_page(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> Option<String> {
-    ws.update(cx, |ws, _| ws.shown_page_for_test())
-}
-
-fn tab_count(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> usize {
-    ws.update(cx, |ws, cx| ws.tab_titles_for_test(cx).len())
+/// The versions What's new lists, in order, and whether each is open, as a screen reader reads
+/// their headers ("0.3.0 · What's new, date"); `None` while the page isn't shown.
+fn page_versions(cx: &mut VisualTestContext) -> Option<Vec<(String, bool)>> {
+    if shown_page(cx)? != t!("whats_new.title") {
+        return None;
+    }
+    let screen = screen::Screen::read(cx);
+    let marker = format!(" · {}", t!("whats_new.title"));
+    // The window's node: the one that is no other node's child. Its descendants are in order.
+    let children: Vec<_> = screen
+        .nodes()
+        .flat_map(|n| n.children())
+        .map(|n| n.id())
+        .collect();
+    let root = screen.nodes().find(|n| !children.contains(&n.id()))?;
+    Some(
+        root.descendants()
+            .into_iter()
+            .filter(|n| n.role() == "Button")
+            .filter_map(|n| {
+                let (version, _) = n.label().split_once(marker.as_str())?;
+                Some((version.to_owned(), n.expanded() == Some(true)))
+            })
+            .collect(),
+    )
 }
 
 /// Clicks what `id` names, in the window or in a menu's own window (a dropdown's list).
@@ -72,17 +83,14 @@ fn opens_once_after_an_update(cx: &mut TestAppContext) {
     fs.insert_dir(r"C:\o", vec![file("a.txt", 1)]);
     let (ws, cx) = setup_workspace(cx, fs, r"C:\o");
     cx.run_until_parked();
-    assert_eq!(shown_page(&ws, cx), None, "a dev build never opens it");
+    assert_eq!(shown_page(cx), None, "a dev build never opens it");
     change(cx, |s| s.whats_new_seen = Some("0.2.0".into()));
 
     restart_as(&ws, cx, "0.3.0", Some(Channel::Stable), false);
+    assert_eq!(shown_page(cx), Some(t!("whats_new.title").into_owned()));
+    assert_eq!(tab_names(cx).len(), 2, "a tab of its own");
     assert_eq!(
-        shown_page(&ws, cx),
-        Some(t!("whats_new.title").into_owned())
-    );
-    assert_eq!(tab_count(&ws, cx), 2, "a tab of its own");
-    assert_eq!(
-        page_versions(&ws, cx),
+        page_versions(cx),
         Some(vec![("0.3.0".to_string(), true)]),
         "only what changed since 0.2.0, open"
     );
@@ -91,11 +99,11 @@ fn opens_once_after_an_update(cx: &mut TestAppContext) {
     // Esc closes it with its tab.
     cx.simulate_keystrokes("escape");
     cx.run_until_parked();
-    assert_eq!(shown_page(&ws, cx), None);
-    assert_eq!(tab_count(&ws, cx), 1);
+    assert_eq!(shown_page(cx), None);
+    assert_eq!(tab_names(cx).len(), 1);
 
     restart_as(&ws, cx, "0.3.0", Some(Channel::Stable), false);
-    assert_eq!(shown_page(&ws, cx), None, "once per version");
+    assert_eq!(shown_page(cx), None, "once per version");
 }
 
 /// Skipped versions are all listed, newest first and open; older ones folded until clicked.
@@ -107,7 +115,7 @@ fn lists_every_version_since_the_last_one_run(cx: &mut TestAppContext) {
     change(cx, |s| s.whats_new_seen = Some("0.1.1".into()));
     restart_as(&ws, cx, "0.3.0", Some(Channel::Stable), false);
     assert_eq!(
-        page_versions(&ws, cx),
+        page_versions(cx),
         Some(vec![
             ("0.3.0".to_string(), true),
             ("0.2.0".to_string(), false)
@@ -115,7 +123,7 @@ fn lists_every_version_since_the_last_one_run(cx: &mut TestAppContext) {
     );
     click(cx, "whats-new-section-1");
     assert_eq!(
-        page_versions(&ws, cx),
+        page_versions(cx),
         Some(vec![
             ("0.3.0".to_string(), true),
             ("0.2.0".to_string(), true)
@@ -132,7 +140,7 @@ fn stays_closed_for_a_new_install_nightly_or_when_off(cx: &mut TestAppContext) {
     let (ws, cx) = setup_workspace(cx, fs, r"C:\o");
 
     restart_as(&ws, cx, "0.3.0", Some(Channel::Stable), true);
-    assert_eq!(shown_page(&ws, cx), None, "first install");
+    assert_eq!(shown_page(cx), None, "first install");
     assert_eq!(settings(cx).whats_new_seen.as_deref(), Some("0.3.0"));
 
     restart_as(
@@ -142,14 +150,14 @@ fn stays_closed_for_a_new_install_nightly_or_when_off(cx: &mut TestAppContext) {
         Some(Channel::Nightly),
         false,
     );
-    assert_eq!(shown_page(&ws, cx), None, "nightly");
+    assert_eq!(shown_page(cx), None, "nightly");
 
     change(cx, |s| {
         s.whats_new_seen = Some("0.2.0".into());
         s.whats_new_auto = false;
     });
     restart_as(&ws, cx, "0.3.0", Some(Channel::Stable), false);
-    assert_eq!(shown_page(&ws, cx), None, "turned off");
+    assert_eq!(shown_page(cx), None, "turned off");
     assert_eq!(settings(cx).whats_new_seen.as_deref(), Some("0.3.0"));
 }
 
@@ -159,13 +167,11 @@ fn stays_closed_for_a_new_install_nightly_or_when_off(cx: &mut TestAppContext) {
 fn settings_about_shows_it_and_turns_it_off(cx: &mut TestAppContext) {
     let fs = FakeFs::new();
     fs.insert_dir(r"C:\o", vec![file("a.txt", 1)]);
-    let (ws, cx) = setup_workspace(cx, fs, r"C:\o");
+    let (_ws, cx) = setup_workspace(cx, fs, r"C:\o");
     cx.simulate_resize(gpui::size(gpui::px(1400.), gpui::px(3000.)));
     cx.dispatch_action(crate::workspace::OpenSettings);
     cx.run_until_parked();
-    ws.update(cx, |ws, cx| {
-        ws.settings_category_for_test(&t!("settings.about"), cx);
-    });
+    settings_category(cx, &t!("settings.about"));
     cx.run_until_parked();
 
     assert!(settings(cx).whats_new_auto, "on by default");
@@ -173,11 +179,8 @@ fn settings_about_shows_it_and_turns_it_off(cx: &mut TestAppContext) {
     assert!(!settings(cx).whats_new_auto);
 
     click(cx, "whats-new-show");
-    assert_eq!(
-        shown_page(&ws, cx),
-        Some(t!("whats_new.title").into_owned())
-    );
-    let versions = page_versions(&ws, cx).unwrap();
+    assert_eq!(shown_page(cx), Some(t!("whats_new.title").into_owned()));
+    let versions = page_versions(cx).unwrap();
     let names: Vec<&str> = versions.iter().map(|(v, _)| v.as_str()).collect();
     // Every released version, newest first: what the changelog has, down to the first release
     // (not a fixed list, so a release doesn't break this test).
@@ -205,13 +208,11 @@ fn opened_urls(cx: &mut VisualTestContext) -> Vec<String> {
 fn the_about_star_button_only_opens_github(cx: &mut TestAppContext) {
     let fs = FakeFs::new();
     fs.insert_dir(r"C:\o", vec![file("a.txt", 1)]);
-    let (ws, cx) = setup_workspace(cx, fs, r"C:\o");
+    let (_ws, cx) = setup_workspace(cx, fs, r"C:\o");
     cx.simulate_resize(gpui::size(gpui::px(1400.), gpui::px(3000.)));
     cx.dispatch_action(crate::workspace::OpenSettings);
     cx.run_until_parked();
-    ws.update(cx, |ws, cx| {
-        ws.settings_category_for_test(&t!("settings.about"), cx);
-    });
+    settings_category(cx, &t!("settings.about"));
     cx.run_until_parked();
     let before = settings(cx);
     assert_eq!(opened_urls(cx), Vec::<String>::new());
@@ -236,16 +237,9 @@ fn the_whats_new_star_line_only_opens_github(cx: &mut TestAppContext) {
     let before = settings(cx);
     assert_eq!(opened_urls(cx), Vec::<String>::new());
 
-    // The notes can be longer than the window: scroll down to the line first.
-    let page = ws
-        .update(cx, |ws, _| ws.whats_new_for_test())
-        .expect("What's new is open");
-    page.update(cx, |page, cx| {
-        page.scroll_to_end_for_test();
-        cx.notify();
-    });
-    cx.run_until_parked();
-    click(cx, "whats-new-star");
+    // The notes can be longer than the window: the line is pressed as a screen reader does,
+    // wherever it is.
+    press_as(cx, "Link", &t!("whats_new.star"));
     assert_eq!(opened_urls(cx), [crate::build_info::SOURCE_URL]);
     assert_eq!(settings(cx), before, "no setting changes");
 }
@@ -282,12 +276,9 @@ fn update_notice_shows_the_notes_and_can_be_closed(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("update-notice").is_some());
 
     click(cx, "update-notice-notes");
+    assert_eq!(shown_page(cx), Some(t!("whats_new.title").into_owned()));
     assert_eq!(
-        shown_page(&ws, cx),
-        Some(t!("whats_new.title").into_owned())
-    );
-    assert_eq!(
-        page_versions(&ws, cx),
+        page_versions(cx),
         Some(vec![
             ("0.4.0".to_string(), true),
             ("0.3.0".to_string(), false)
@@ -312,63 +303,82 @@ fn update_notice_shows_the_notes_and_can_be_closed(cx: &mut TestAppContext) {
     );
 }
 
+/// The lines of the first notes the page shows, as a screen reader reads them: `(role, text)`,
+/// a heading or a line of text.
+fn first_notes(cx: &mut VisualTestContext) -> Vec<(String, String)> {
+    let screen = screen::Screen::read(cx);
+    let Some(notes) = screen
+        .nodes()
+        .find(|n| n.element() == "NamedInteger(\"whats-new-notes\", 0)")
+    else {
+        return Vec::new();
+    };
+    notes
+        .descendants()
+        .into_iter()
+        .filter(|n| matches!(n.role(), "Heading" | "Label"))
+        .map(|n| {
+            // A label's text is in its value (see `A11yExt::a11y_text`).
+            let text = if n.value().is_empty() {
+                n.label()
+            } else {
+                n.value()
+            };
+            (n.role().to_owned(), text.to_owned())
+        })
+        .collect()
+}
+
 /// The notes the page shows first for an update to 0.4.0 in a Traditional Chinese UI, when the
-/// changelog fetch gives `fetched`.
-fn update_notes_with(
-    cx: &mut TestAppContext,
-    fetched: Option<&str>,
-) -> Vec<crate::whats_new::Block> {
+/// changelog fetch gives `fetched`, as [`first_notes`] reads them.
+fn update_notes_with(cx: &mut TestAppContext, fetched: Option<&str>) -> Vec<(String, String)> {
     let fs = FakeFs::new();
     fs.insert_dir(r"C:\o", vec![file("a.txt", 1)]);
-    let (ws, cx) = setup_workspace(cx, fs, r"C:\o");
+    let (_ws, cx) = setup_workspace(cx, fs, r"C:\o");
     cx.update(|_, cx| Workspace::pretend_build_for_test("0.3.0", Some(Channel::Stable), cx));
     rust_i18n::set_locale("zh-TW");
     crate::whats_new::set_localized_changelog_for_test(fetched);
     cx.update(|_, cx| UpdateState::set_for_test(cx, UpdateState::Available(release("0.4.0"))));
     cx.run_until_parked();
+    screen::connect(cx);
     click(cx, "update-notice-notes");
-    let page = ws.update(cx, |ws, _| ws.whats_new_for_test()).unwrap();
     // The fetch runs on its own thread: give it time to answer. Without a translation nothing
     // changes, so that case just waits the same while.
-    let english = page.update(cx, |p, _| p.first_notes_for_test());
+    let english = first_notes(cx);
+    assert!(!english.is_empty(), "the page shows the notes");
     let deadline = std::time::Instant::now() + std::time::Duration::from_millis(500);
     let mut notes = english.clone();
     while std::time::Instant::now() < deadline && (fetched.is_none() || notes == english) {
-        cx.run_until_parked();
-        notes = page.update(cx, |p, _| p.first_notes_for_test());
+        notes = first_notes(cx);
         std::thread::sleep(std::time::Duration::from_millis(5));
     }
     rust_i18n::set_locale("en");
     notes
 }
 
+fn line(role: &str, text: &str) -> (String, String) {
+    (role.to_owned(), text.to_owned())
+}
+
 /// The GitHub release body is English; with a translated UI the page swaps in that language's
 /// changelog section once it is fetched.
 #[gpui::test]
 fn an_update_shows_its_notes_in_the_ui_language(cx: &mut TestAppContext) {
-    use crate::whats_new::Block;
     let zh = "# 變更記錄
 
 ## 0.4.0 (2026-11-20)\n\n### 修正\n\n- 修好圖示\n";
     assert_eq!(
         update_notes_with(cx, Some(zh)),
-        [
-            Block::Heading("修正".into()),
-            Block::Item("修好圖示".into())
-        ]
+        [line("Heading", "修正"), line("Label", "修好圖示")]
     );
 }
 
 /// A failed fetch (or a changelog without the version) leaves the English release notes.
 #[gpui::test]
 fn the_english_notes_stay_when_the_translation_cant_be_fetched(cx: &mut TestAppContext) {
-    use crate::whats_new::Block;
     assert_eq!(
         update_notes_with(cx, None),
-        [
-            Block::Heading("Features".into()),
-            Block::Item("Something new".into())
-        ]
+        [line("Heading", "Features"), line("Label", "Something new")]
     );
 }
 
@@ -416,14 +426,12 @@ fn corner_cards_stay_in_the_corner_with_motion_on(cx: &mut TestAppContext) {
 fn switching_the_channel_drops_the_old_answer(cx: &mut TestAppContext) {
     let fs = FakeFs::new();
     fs.insert_dir(r"C:\o", vec![file("a.txt", 1)]);
-    let (ws, cx) = setup_workspace(cx, fs, r"C:\o");
+    let (_ws, cx) = setup_workspace(cx, fs, r"C:\o");
     cx.simulate_resize(gpui::size(gpui::px(1400.), gpui::px(3000.)));
     change(cx, |st| st.update_channel_choice = Some(Channel::Stable));
     cx.dispatch_action(crate::workspace::OpenSettings);
     cx.run_until_parked();
-    ws.update(cx, |ws, cx| {
-        ws.settings_category_for_test(&t!("settings.about"), cx);
-    });
+    settings_category(cx, &t!("settings.about"));
     cx.run_until_parked();
     click(cx, "update");
     cx.update(|_, cx| UpdateState::set_for_test(cx, UpdateState::UpToDate));
@@ -457,6 +465,43 @@ fn switching_the_channel_drops_the_old_answer(cx: &mut TestAppContext) {
         cx.update(|_, cx| UpdateState::get(cx)),
         UpdateState::Downloading(..)
     ));
+}
+
+/// A screen reader hears the update state (#322): the Updates card says it with its name, and
+/// the state line under it is a status that is read when it changes and that Tab reaches.
+/// (Test builds have no releases repo, so the line says there is nothing to check.)
+#[gpui::test]
+fn a_screen_reader_hears_the_update_state(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    fs.insert_dir(r"C:\o", vec![file("a.txt", 1)]);
+    let (_ws, cx) = setup_workspace(cx, fs, r"C:\o");
+    cx.simulate_resize(gpui::size(gpui::px(1400.), gpui::px(3000.)));
+    cx.dispatch_action(crate::workspace::OpenSettings);
+    cx.run_until_parked();
+    settings_category(cx, &t!("settings.about"));
+    cx.run_until_parked();
+    click(cx, "update");
+    cx.update(|_, cx| UpdateState::set_for_test(cx, UpdateState::UpToDate));
+    cx.run_until_parked();
+
+    screen::connect(cx);
+    let screen = screen::Screen::read(cx);
+    let up_to_date = t!("update.up_to_date").into_owned();
+    let card = screen.named(&t!("update.title"));
+    assert!(
+        card.description().starts_with(&up_to_date),
+        "{:?}",
+        card.description()
+    );
+    let status = screen
+        .with_role("Status")
+        .find(|n| n.label() == t!("update.no_source"))
+        .expect("the state line is a status");
+    assert!(
+        status.actions().contains(&"Focus"),
+        "{:?}",
+        status.actions()
+    );
 }
 
 /// An installer that exits before installing (Windows' approval prompt declined, for an all-users

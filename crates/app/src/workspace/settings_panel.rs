@@ -33,6 +33,7 @@ use super::Workspace;
 use crate::a11y::A11yExt as _;
 use crate::assets::Icon;
 use crate::keynav::KeyStop as _;
+use crate::redraw::Stores;
 use crate::scrollbar::ScrollbarDrag;
 use crate::settings::{Accent, Settings, SettingsStore};
 use crate::text_input::TextInput;
@@ -56,8 +57,8 @@ pub(crate) use rows::flyout_switch;
 #[cfg(windows)]
 pub(in crate::workspace) use rows::card;
 pub(in crate::workspace) use rows::{
-    Ui, card_min_h, choice_with, expander, group, group_with, row, row_icon, row_text, set, switch,
-    text_button,
+    Ui, card_min_h, choice_with, expander, expander_spoken, group, group_with, row, row_icon,
+    row_text, set, switch, text_button,
 };
 pub(in crate::workspace) use tiles::{
     Held, OnPick, TileLook, radio_group_with, theme_tiles, tile_with,
@@ -340,7 +341,9 @@ impl super::sidebar::Sidebar {
             .relative()
             .flex_none()
             .h(theme::h_row_side())
-            .mx(theme::s_8())
+            // The places and tabs' left edge, so its icon and text line up with theirs (#686).
+            .ml(theme::s_12())
+            .mr(theme::s_8())
             // Its bottom lines up with the paper's.
             .mb(theme::paper_gap())
             .pl(theme::s_8())
@@ -545,13 +548,40 @@ impl Workspace {
     }
 
     /// The Settings view for the content area, or `None` when the active tab doesn't show it.
-    pub(super) fn render_settings_page(&self) -> Option<AnyElement> {
-        let page = self
+    /// With the tabs on top, the window's tab strip sits under the page's title row, as on the
+    /// other pages: the workspace draws it there, over the room the page leaves for it (see
+    /// `SettingsPanel::strip_room`), so the page draws from its own state only.
+    pub(super) fn render_settings_page(
+        &self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let panel = self
             .pages
             .settings
             .as_ref()
-            .filter(|p| self.shows(&p.owner))?;
-        Some(page.panel.clone().into_any_element())
+            .filter(|p| self.shows(&p.owner))?
+            .panel
+            .clone();
+        let strip = self.tab_strip_under_bar(window, cx).map(|strip| {
+            div()
+                .absolute()
+                .top(theme::h_bar())
+                .left_0()
+                .right_0()
+                .child(strip)
+        });
+        Some(
+            div()
+                .relative()
+                .flex_1()
+                .min_w_0()
+                .h_full()
+                .flex()
+                .child(panel)
+                .children(strip)
+                .into_any_element(),
+        )
     }
 }
 
@@ -560,29 +590,6 @@ impl Workspace {
     /// The Settings view, while a tab has it open.
     pub(crate) fn settings_panel_for_test(&self) -> Option<Entity<SettingsPanel>> {
         self.pages.settings.as_ref().map(|p| p.panel.clone())
-    }
-
-    /// Shows a category by its title.
-    pub(crate) fn settings_category_for_test(&mut self, title: &str, cx: &mut Context<Self>) {
-        if let Some(page) = &self.pages.settings {
-            page.panel
-                .update(cx, |panel, cx| panel.show_category_for_test(title, cx));
-        }
-    }
-
-    /// Presses Browse on the background image card (`image`) or the Open-with card.
-    pub(crate) fn browse_for_test(
-        &mut self,
-        image: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let what = if image {
-            Browse::BackgroundImage
-        } else {
-            Browse::OpenWithProgram
-        };
-        self.browse(what, window, cx);
     }
 }
 
@@ -664,6 +671,18 @@ impl SettingsPanel {
             this.sync_accent_input(window, cx);
             cx.notify();
         }));
+        // What the pages show of the rest of the app: the update and the problem report (About),
+        // why the global shortcut isn't registered (Shortcuts), the search history and the index
+        // (Search), the views remembered per folder (Sorting).
+        subscriptions.extend(crate::redraw::follow(
+            Stores::UPDATE
+                | Stores::REPORT
+                | Stores::HOTKEY
+                | Stores::SEARCH_HISTORY
+                | Stores::GLOBAL_SEARCH
+                | Stores::FOLDER_VIEWS,
+            cx,
+        ));
         let shortcuts = shortcuts::Page::new(window, cx);
         let search = search::Search::new(window, cx);
         // List fonts in the background; there can be hundreds.
@@ -893,13 +912,11 @@ impl SettingsPanel {
         true
     }
 
-    /// The window's tab strip under the title bar, while the tabs are on top. The workspace isn't
-    /// being updated while this view draws, and the strip doesn't read this view.
-    fn tab_strip(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
-        self.workspace
-            .update(cx, |ws, cx| ws.tab_strip_under_bar(window, cx))
-            .ok()
-            .flatten()
+    /// Room under the title row for the window's tab strip, while the tabs are on top: the
+    /// workspace draws the strip over it (`Workspace::render_settings_page`), as tall as the
+    /// title row.
+    fn strip_room(cx: &App) -> Option<gpui::Div> {
+        Workspace::horizontal_tabs(cx).then(|| div().h(theme::h_bar()).flex_none())
     }
 
     /// Settings top bar: title, the search box between drag areas, caption buttons.
@@ -1105,11 +1122,12 @@ impl SettingsPanel {
 
 impl Render for SettingsPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        crate::redraw::drawing(cx.entity_id());
         self.sync_dropdown_popup(window, cx);
         let s = SettingsStore::global(cx).read(cx).settings.clone();
         let search_box = search::search_box(&self.search, window, cx);
         let top_bar = self.render_top_bar(search_box, window);
-        let tab_strip = self.tab_strip(window, cx);
+        let strip_room = Self::strip_room(cx);
         #[cfg(windows)]
         let uninstall_dialog = self.render_uninstall_dialog(cx);
         #[cfg(not(windows))]
@@ -1173,7 +1191,7 @@ impl Render for SettingsPanel {
             .flex()
             .flex_col()
             .child(top_bar)
-            .children(tab_strip)
+            .children(strip_room)
             .child(
                 // Same paper surface as the file list.
                 div()
@@ -1207,22 +1225,6 @@ impl Render for SettingsPanel {
 /// What tests read of the Settings view.
 #[cfg(test)]
 impl SettingsPanel {
-    /// Shows a category by its title.
-    pub(crate) fn show_category_for_test(&mut self, title: &str, cx: &mut Context<Self>) {
-        let ix = PAGES
-            .iter()
-            .position(|def| t!(def.title) == title)
-            .expect("no such settings category");
-        self.category = ix;
-        cx.notify();
-    }
-
-    /// Opens a card that expands, by its id.
-    pub(crate) fn expand_card_for_test(&mut self, id: &'static str, cx: &mut Context<Self>) {
-        self.expanded.insert(id);
-        cx.notify();
-    }
-
     pub(crate) fn accent_input_for_test(&self) -> Entity<TextInput> {
         self.accent_input.clone()
     }
