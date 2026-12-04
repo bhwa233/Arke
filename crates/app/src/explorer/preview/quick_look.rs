@@ -65,9 +65,19 @@ impl PreviewPane {
             );
         }
         let size = look_card(viewport);
+        // What the title bar says (type, size, pages...), read after the name.
+        let meta = crate::a11y::active().then(|| self.look_meta(preview));
         let card = div()
             .id("quick-look")
             .a11y_lazy(gpui::Role::Dialog, || preview.entry.name.to_string())
+            .when_some(meta, gpui::StatefulInteractiveElement::aria_description)
+            // The keys stay with the list (the arrows move its cursor and the card follows), but
+            // a screen reader reads the card while it is open, and the item under the cursor
+            // again once it closes (#795).
+            .when(
+                leaving.is_none(),
+                gpui::StatefulInteractiveElement::a11y_focus_override,
+            )
             .w(size.width)
             .h(size.height)
             .flex()
@@ -440,11 +450,12 @@ impl PreviewPane {
                         cx.listener(|this, _: &ClickEvent, _, cx| this.look_open(cx)),
                     ))
                     .when(!is_dir, |d| {
-                        d.child(super::super::ghost_button(
+                        d.child(super::super::view::buttons::ghost_button_keyed(
                             "ql-open-with",
                             crate::assets::Icon::OpenWith,
                             true,
-                            t!("menu.choose_app"),
+                            format!("{} (Ctrl+Shift+Enter)", t!("menu.choose_app")),
+                            "Ctrl+Shift+Enter",
                             cx.listener(|this, _: &ClickEvent, _, cx| {
                                 if let Some(path) = this.preview.as_ref().map(|p| p.path.clone()) {
                                     cx.emit(PreviewEvent::OpenWith(path));
@@ -475,11 +486,12 @@ impl PreviewPane {
                             .mx(theme::s_4())
                             .bg(theme::line()),
                     )
-                    .child(super::super::ghost_button(
+                    .child(super::super::view::buttons::ghost_button_keyed(
                         "quick-look-close",
                         crate::assets::Icon::Close,
                         true,
                         format!("{} (Esc)", t!("toast.close")),
+                        "Esc",
                         cx.listener(|_, _: &ClickEvent, _, cx| cx.emit(PreviewEvent::CloseLook)),
                     )),
             )
@@ -635,6 +647,20 @@ impl PreviewPane {
                         ),
                     )),
             )
+    }
+
+    /// Ctrl+Shift+Enter while Quick Look is open on a file: the app chooser, as its Open with
+    /// button gives (#795). Anywhere else the key passes on.
+    pub(in crate::explorer) fn look_open_with_key(&mut self, cx: &mut Context<Self>) {
+        let path = self
+            .preview
+            .as_ref()
+            .filter(|p| self.props.look_open && !p.entry.is_dir_like())
+            .map(|p| p.path.clone());
+        match path {
+            Some(path) => cx.emit(PreviewEvent::OpenWith(path)),
+            None => cx.propagate(),
+        }
     }
 
     /// Quick Look's Open: enter a folder, or open a file with its default app; either way Quick
@@ -1059,7 +1085,11 @@ pub(super) fn open_button(
     } else {
         button
     };
-    button.into_div().on_click(on_click)
+    // Enter does the same (`look_open`'s key), which a screen reader is told with the button.
+    button
+        .into_div()
+        .aria_keyshortcuts("Enter")
+        .on_click(on_click)
 }
 
 /// Quick Look's empty states: the kind icon large, a title, an optional detail line, and an Open

@@ -520,7 +520,7 @@ impl Sidebar {
             .child(self.rail_settings(settings_open, cx))
     }
 
-    /// Home: open (Ctrl: in a new tab); while it is shown it stays, closing no tab (#581).
+    /// Home: open (Ctrl: in a new tab behind); while it is shown it stays, closing no tab (#581).
     fn rail_home(&self, home_open: bool) -> AnyElement {
         rail_button(
             "rail-home",
@@ -529,12 +529,19 @@ impl Sidebar {
             home_open,
         )
         .on_click(self.on_window(move |this, e: &ClickEvent, window, cx| {
-            this.open_home(e.modifiers().control, window, cx);
+            if !this.ctrl_clicked_page(super::pages::PageKind::Home, e.modifiers(), window, cx) {
+                this.open_home(false, window, cx);
+            }
         }))
         .on_mouse_down(
             MouseButton::Middle,
-            self.on_window(|this, _: &MouseDownEvent, window, cx| {
-                this.open_page_in_background(super::pages::PageKind::Home, window, cx);
+            self.on_window(|this, e: &MouseDownEvent, window, cx| {
+                this.open_page_in_background(
+                    super::pages::PageKind::Home,
+                    e.modifiers.control,
+                    window,
+                    cx,
+                );
             }),
         )
         .into_any_element()
@@ -549,7 +556,10 @@ impl Sidebar {
             settings_open,
         )
         .children(update_dot(cx))
-        .on_click(self.on_window(move |this, _: &ClickEvent, window, cx| {
+        .on_click(self.on_window(move |this, e: &ClickEvent, window, cx| {
+            if this.ctrl_clicked_page(super::pages::PageKind::Settings, e.modifiers(), window, cx) {
+                return;
+            }
             if settings_open {
                 this.close_settings(&super::settings_panel::CloseSettings, window, cx);
             } else {
@@ -558,8 +568,13 @@ impl Sidebar {
         }))
         .on_mouse_down(
             MouseButton::Middle,
-            self.on_window(|this, _: &MouseDownEvent, window, cx| {
-                this.open_page_in_background(super::pages::PageKind::Settings, window, cx);
+            self.on_window(|this, e: &MouseDownEvent, window, cx| {
+                this.open_page_in_background(
+                    super::pages::PageKind::Settings,
+                    e.modifiers.control,
+                    window,
+                    cx,
+                );
             }),
         )
         .into_any_element()
@@ -612,28 +627,32 @@ impl Sidebar {
         } else {
             self.favorites(cx)
         };
+        // A folder's own icon (#274) here too, as on its tile (#808).
+        let custom = self.favorite_icons(&favorites, theme::icon(), cx);
         favorites
             .into_iter()
+            .zip(custom)
             .enumerate()
-            .map(|(ix, (path, label, kf_icon))| {
+            .map(|(ix, ((path, label, kf_icon), custom))| {
                 let here = current.as_deref() == Some(path.as_path());
-                let tint = crate::assets::tinted(
-                    kf_icon,
-                    theme::icon(),
-                    if here {
-                        theme::signal()
-                    } else {
-                        theme::text_muted()
-                    },
-                );
-                self.rail_folder(
-                    ("rail-tile", ix),
-                    tint.into_any_element(),
-                    &label,
-                    path,
-                    here,
-                    cx,
-                )
+                let glyph = match custom {
+                    Some(image) => gpui::img(image)
+                        .size(theme::icon())
+                        .flex_none()
+                        .object_fit(gpui::ObjectFit::Contain)
+                        .into_any_element(),
+                    None => crate::assets::tinted(
+                        kf_icon,
+                        theme::icon(),
+                        if here {
+                            theme::signal()
+                        } else {
+                            theme::text_muted()
+                        },
+                    )
+                    .into_any_element(),
+                };
+                self.rail_folder(("rail-tile", ix), glyph, &label, path, here, cx)
             })
             .collect()
     }
@@ -730,12 +749,14 @@ impl Sidebar {
                     Workspace::tab_target(&self.workspace),
                 ))
                 .on_click(self.on_window(|this, e: &ClickEvent, window, cx| {
-                    this.open_recycle(e.modifiers().control, window, cx);
+                    if !this.ctrl_clicked_page(super::pages::PageKind::Recycle, e.modifiers(), window, cx) {
+                        this.open_recycle(false, window, cx);
+                    }
                 }))
                 .on_mouse_down(
                     MouseButton::Middle,
-                    self.on_window(|this, _: &MouseDownEvent, window, cx| {
-                        this.open_page_in_background(super::pages::PageKind::Recycle, window, cx);
+                    self.on_window(|this, e: &MouseDownEvent, window, cx| {
+                        this.open_page_in_background(super::pages::PageKind::Recycle, e.modifiers.control, window, cx);
                     }),
                 )
                 .into_any_element(),

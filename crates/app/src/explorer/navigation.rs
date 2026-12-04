@@ -292,13 +292,16 @@ impl Explorer {
         .detach();
     }
 
-    /// Open the blank disc's drive in File Explorer, which burns through its own staging area.
+    /// Open the blank disc's drive in File Explorer, which burns through its own staging area. The
+    /// drive stays with File Explorer while it burns: the windows it opens on it on the way aren't
+    /// taken back (#470).
     pub(crate) fn burn_in_file_explorer(&self) {
         let Some(root) = self.blank_disc.clone() else {
             return;
         };
         let shell = Arc::clone(&self.services.shell);
         spawn_thread("burn-in-explorer", move || {
+            shell.hand_drive_to_explorer(&root);
             if let Err(e) = shell.reveal_in_explorer(&root, false) {
                 log::info!("open {} in File Explorer: {e}", root.display());
             }
@@ -310,17 +313,19 @@ impl Explorer {
         let Some(action) = self.error_action.take() else {
             return;
         };
-        self.error = None;
+        let shown = self.error.take();
         match action {
             ErrorAction::Retry(path) => self.retry(path, cx),
             ErrorAction::RetryOp(op) => self.retry_op(*op, cx),
             ErrorAction::OpenDefault(path) => self.open_file(path, cx),
             ErrorAction::Login(path) => {
                 // Arke's own dialog (opened by Workspace) asks for credentials and reopens this tab
-                // on success.
-                // Keep the message and button so they can be used again after a cancel or failure.
+                // on success. The message and button stay as they are, to be used again after a
+                // cancel or failure. Not rewritten: a new message is read out (an alert) just as
+                // the dialog takes the keyboard, and the dialog's own reading was lost under it
+                // (#795).
                 let _ = window;
-                self.error = Some(t!("error.login_failed", name = path.display()).into_owned());
+                self.error = shown;
                 self.error_action = Some(ErrorAction::Login(path.clone()));
                 cx.emit(ExplorerEvent::NetLogin(path));
             }

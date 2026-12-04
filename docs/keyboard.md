@@ -24,7 +24,7 @@ Arke's default shortcuts do not use Insert or Caps Lock, the modifier keys of NV
 
 | Keys | Action |
 | --- | --- |
-| F6 | Go to the next area: file list, sidebar, path bar, toolbar, search box, then back to the list |
+| F6 | Go to the next area: file list, sidebar, path bar, toolbar, search box, an error message's buttons while one is shown, then back to the list |
 | Shift+F6 | Go to the previous area |
 | Tab · Shift+Tab | Go to the next · previous stop: each pane's file list (the other pane of a split view is the next stop), the sidebar, the path bar, each button of the toolbar, the search box and its panel, then back to the list. On the Home page each section (favorites, drives, network, recent files) is a stop. Menus, dialogs, rename and the Settings pages keep their own Tab |
 | Ctrl+B | Show or hide the sidebar (F6 skips the sidebar while it is hidden) |
@@ -63,7 +63,9 @@ Opening and navigating:
 | K | In Quick Look on a video: play or pause |
 | Left, Right | In Quick Look on a video: back or forward 5 seconds (on a PDF or slides: turn pages) |
 | F | In Quick Look on a video: full screen and back (so does a double-click on the picture); Esc leaves full screen first, a second Esc closes Quick Look |
+| Ctrl+Shift+Enter | In Quick Look on a file: choose the app to open it with (the Open with button) |
 | Shift+F10 or the Menu key | Open the context menu for the selection |
+| Shift+Menu key | The same; like Shift+F10 and Shift+right-click, it also lists the extra commands Windows shows only with Shift |
 
 Changing files:
 
@@ -90,7 +92,8 @@ confirm button:
 | Y | Confirm |
 | N · Esc | Cancel |
 
-When a copy or move meets names that are already taken, Arke lists them in one dialog:
+When a copy or move meets names that are already taken, Arke lists them in one dialog. The
+keyboard starts on Continue:
 
 | Keys | Action |
 | --- | --- |
@@ -98,7 +101,8 @@ When a copy or move meets names that are already taken, Arke lists them in one d
 | Left · Right | The item's previous · next choice (Keep both, Replace, Skip) |
 | 1 · 2 · 3 | Keep both · Replace · Skip for the item |
 | Ctrl+1 · Ctrl+2 · Ctrl+3 | Keep both · Replace · Skip for every item (Replace only where it is offered) |
-| Enter | Go on with the choices shown |
+| Tab · Shift+Tab | Move between the buttons, each item's choices included |
+| Enter · Space | Press the button the keyboard is on (Enter elsewhere: go on with the choices shown) |
 | Esc | Cancel: nothing is copied or moved |
 
 ## Views
@@ -124,6 +128,7 @@ screen reader announces the row under it.
 | Right | Expand a folder, or step into it when it is already expanded |
 | Left | Collapse a folder, or go up to its parent |
 | Enter or Space | Open the row; the keyboard then goes to the file list |
+| Shift+F10 or the Menu key | The row's menu, the one its right click opens |
 | Esc | Go back to the file list without opening anything |
 
 ## Toolbar
@@ -137,7 +142,35 @@ keyboard starts on its first button, which a screen reader announces.
 | Left, Right | Previous or next button |
 | Home, End | First or last button |
 | Space or Enter | Press the button |
+| Tab, Shift+Tab | In an open Sort or View options panel: the next or previous choice, round the ends |
 | Esc | Close the Sort or View options panel if it is open, otherwise go back to the file list |
+
+## Error messages
+
+When a file operation fails while the keyboard is in the file list (deleting a file that is in
+use, for example), the keyboard moves to the error message at the bottom right, on Retry (or Sign
+in) when it offers one and on Close otherwise, and a screen reader reads the message. Anywhere
+else, such as a text box or a menu, the keyboard stays where it is. F6 reaches any error message
+that is shown.
+
+| Keys | Action |
+| --- | --- |
+| Tab, Shift+Tab, Left, Right | Next or previous button of the message |
+| Space or Enter | Press the button |
+| Esc | Go back to the file list; the message stays |
+
+On the Recycle Bin page, a restore or permanent delete that fails while the keyboard is on the
+items puts it on the message's Close the same way: Space or Enter closes the message, Esc goes
+back to the items and leaves it.
+
+When a folder can't be opened and there is no folder to stay on (a new tab opened on a share you
+are not signed in to, for example), a page that says why takes the place of the file list, with
+the keyboard on its first button: Retry, or Sign in.
+
+| Keys | Action |
+| --- | --- |
+| Tab, Shift+Tab, Left, Right | Next or previous button: Retry or Sign in, Up, Edit path |
+| Space or Enter | Press the button |
 
 ## Tabs and windows
 
@@ -181,7 +214,9 @@ opens the path in the same tab, and Esc goes back to Home.
 | Backspace | At the start of the box, remove the last filter token (type, size, date) |
 | Space | After a filter typed in the box (`ext:pdf`, `size:>1mb`...), make it a token |
 | Esc | In the box, clear the text and its filter tokens |
-| Tab, Shift+Tab | From the box into the search panel (scope and filters); inside it, row by row; back to the box |
+| Tab | From the box on to the file list, past the search panel |
+| Alt+Down, or Enter in the empty box | Into the search panel (scope and filters) |
+| Tab, Shift+Tab | In the search panel: on to the file list, back to the box |
 | Up, Down, Left, Right, Home, End | Move inside the panel; the scopes are a radio group, Left and Right choose one |
 | Enter or Space | Use the row under the cursor |
 | Delete or Backspace | Remove the filter under the cursor |
@@ -206,13 +241,16 @@ Both open the same box.
 
 | Keys | Action |
 | --- | --- |
-| Up, Down | Move through the items |
-| Right | Open a submenu |
-| Left | Close the submenu |
+| Up, Down | Move through the items. Down from the last item goes to the row of buttons (Cut, Copy, Rename, Delete), and Down again back to the first item |
+| Right | Open a submenu; on the row of buttons, the next button |
+| Left | Close the submenu; on the row of buttons, the button before |
+| A letter or digit | Run the item with that underlined letter (access key); a letter two items share goes to the next of them first. The underlines show once a key is pressed, or from the start when the menu was opened with the keyboard |
 | Enter | Run the item |
 | Esc | Close the menu (or the submenu) |
 
 Text boxes have a context menu too; open it with Shift+F10 or the Menu key and use the same keys.
+
+The menus of a tab, a sidebar row, the Back and Forward history and the cards on Home take the same keys, access keys included (Home and End go to the first and last item). The keyboard is in the menu while it is open, and goes back to where it was when the menu closes.
 
 ## Split view
 
@@ -246,7 +284,10 @@ Sections that expand and dropdowns open with Enter, or with the screen reader's 
 | Up, Down | Move through the items (Recycle Bin) |
 | Ctrl+A | Select all the items shown (Recycle Bin) |
 | Enter | Confirm the highlighted choice |
+| Tab · Shift+Tab | Move between the controls of the Properties window: the name, the actions, the links, the check boxes and the buttons |
+| Space | Press the button or toggle the check box the keyboard is on (Properties) |
 | Delete | Delete the selected items permanently (Recycle Bin) |
+| Enter, Shift+F10 or the Menu key | The menu of the item the keyboard is on (Recycle Bin): Restore, Open original location, Delete permanently |
 | F5 | Reload (Recycle Bin) |
 | Esc | Close the dialog, clear the selection, then the Recycle Bin's filter, then close the page (also the Properties window and the network connection dialog) |
 

@@ -89,6 +89,12 @@ pub(crate) use dnd::{ListDragStart, decide_for_test, drop_for_test, drop_hover_f
 pub(crate) use icons::IconSize;
 pub(crate) use layout::{SharedPreview, shared_preview};
 pub(crate) use menu::{app_name, open_with_list, pin_is_submenu};
+// The keys of a menu, which the window's own menus (`workspace/sidebar/menu.rs`) answer too.
+pub(crate) use menu::{
+    MenuConfirm, MenuDismiss, MenuDown, MenuEnd, MenuHome, MenuLeft, MenuRight, MenuUp,
+};
+// The access keys of those menus, drawn and told as the file list's menu does.
+pub(crate) use menu::{Cues, access_key_text, access_text, assign_access};
 #[cfg(test)]
 pub(crate) use preview::VideoShown;
 #[cfg(test)]
@@ -111,7 +117,7 @@ pub(crate) use view::buttons::{caption_buttons, ghost_button, ghost_button_signa
 pub(crate) use view::cells::kind_icon;
 #[cfg(test)]
 pub(crate) use view::cells::{date_cell, location_box};
-pub(crate) use view::toasts::error_toast;
+pub(crate) use view::toasts::error_toast_keyed;
 pub(crate) use view::{active_outline, backdrop_layer};
 
 use crate::bench::Bench;
@@ -182,6 +188,8 @@ actions!(
         LookZoomIn,
         LookZoomOut,
         LookZoomReset,
+        /// Ctrl+Shift+Enter in Quick Look: choose the app to open the item with.
+        LookOpenWith,
     ]
 );
 
@@ -189,6 +197,8 @@ pub(crate) fn bind_keys(cx: &mut App) {
     // The confirmation and conflict dialogs' Tab and Enter (the window binds them too).
     crate::components::dialog::bind_keys(cx);
     path_bar::bind_keys(cx);
+    view::toasts::bind_keys(cx);
+    view::list::bind_failed_keys(cx);
     crate::properties::bind_keys(cx);
     let list = Some("FileList");
     let root = Some("Explorer");
@@ -230,6 +240,7 @@ pub(crate) fn bind_keys(cx: &mut App) {
         KeyBinding::new("ctrl-=", LookZoomIn, list),
         KeyBinding::new("ctrl--", LookZoomOut, list),
         KeyBinding::new("ctrl-0", LookZoomReset, list),
+        KeyBinding::new("ctrl-shift-enter", LookOpenWith, list),
         // Down in the filter box moves focus to the list.
         KeyBinding::new("down", SelectNext, filter),
         KeyBinding::new("alt-up", GoUp, root),
@@ -939,6 +950,11 @@ pub(crate) struct Explorer {
     /// The full list of failed items behind an operation's error toast, with the toast's text it
     /// belongs to (it only shows while that text does, #575).
     pub(crate) error_failures: Option<(String, crate::shell::FailureList)>,
+    /// The error toast's buttons for the keyboard (`view/toasts.rs`, #795).
+    error_keys: view::toasts::ErrorKeys,
+    /// The buttons of the page shown when a folder can't be opened, for the keyboard
+    /// (`view/list.rs`, #795): Retry or Sign in, Up, Edit path.
+    failed_keys: [FocusHandle; 3],
     /// Showing the last cached contents of a network folder (fresh listing pending, or the server
     /// is unreachable).
     pub(crate) showing_cached: bool,
@@ -1234,6 +1250,8 @@ impl Explorer {
             ring: std::rc::Rc::default(),
             error_action: None,
             error_failures: None,
+            error_keys: view::toasts::ErrorKeys::new(cx),
+            failed_keys: [cx.focus_handle(), cx.focus_handle(), cx.focus_handle()],
             showing_cached: false,
             retry_token: 0,
             last_timing: None,

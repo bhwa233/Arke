@@ -40,8 +40,9 @@ impl Workspace {
         cx.notify();
     }
 
-    /// Unsplits, keeping `keep`. The other side becomes its own tab next to it, so nothing is
-    /// lost: the left side before the right one, the order they had on screen.
+    /// Unsplits, keeping `keep` and closing the other side, as closing a tab does: Ctrl+Shift+T
+    /// brings it back as a tab of its own. Splitting and unsplitting over and over doesn't pile
+    /// up tabs (#796).
     pub(super) fn unsplit(
         &mut self,
         tab_ix: usize,
@@ -49,34 +50,10 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(tab) = self.tabs.get_mut(tab_ix) else {
-            return;
-        };
-        if !tab.is_split() {
+        if self.tabs.get(tab_ix).is_none_or(|t| !t.is_split()) {
             return;
         }
-        let keep = keep.min(1);
-        let other = tab.panes.remove(1 - keep);
-        tab.active_pane = 0;
-        tab.synced = false;
-        let pinned = tab.pinned;
-        if tab.compare.take().is_some() {
-            for pane in [&tab.panes[0], &other] {
-                pane.view.update(cx, |e, cx| e.set_compare(None, cx));
-            }
-        }
-        // The other side stays next to it, pinned too if this tab was.
-        let mut split_off = Tab::new(other);
-        split_off.pinned = pinned;
-        if keep == 1 {
-            self.tabs.insert(tab_ix, split_off);
-            self.active = tab_ix + 1;
-        } else {
-            self.tabs.insert(tab_ix + 1, split_off);
-            self.active = tab_ix;
-        }
-        self.focus_active(window, cx);
-        cx.notify();
+        self.close_pane(tab_ix, 1 - keep.min(1), window, cx);
     }
 
     /// Before paint, gives each pane its layout info (split, active, the other side's folder).
@@ -88,7 +65,10 @@ impl Workspace {
         let tab = &self.tabs[self.active];
         let split = tab.is_split();
         // Split view shows one preview for the tab, at its right end, following the active side.
-        let shared = if split && tab.view().read(cx).display.preview_pane {
+        // A side in the column view previews in its own last column instead, so none is drawn
+        // then: it would only say so, in a panel taking room from the columns (#806).
+        let active = tab.view().read(cx);
+        let shared = if split && active.display.preview_pane && !active.columns_active() {
             let mins = [0, 1].map(|i| tab.panes[i].view.read(cx).bare_list_width());
             crate::explorer::shared_preview(
                 self.last_viewport_width,

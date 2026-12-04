@@ -4,6 +4,7 @@
 
 pub(crate) mod folder_com;
 pub(crate) mod folder_handler;
+pub(crate) mod machine_class;
 pub(crate) mod pipe;
 mod remote_clip;
 
@@ -456,9 +457,14 @@ pub(crate) fn clipboard_thread() -> virtual_drop::ComThread {
 
 /// The one-shot helper commands of arke.exe that only Windows has, run before anything else:
 /// `--pick-file`, a Browse button's file dialog in its own process (`picker.rs`), and
-/// `--com-check`, whether the shell reaches Arke's folder-open COM class (`folder_com.rs`). `None`
-/// for any other command line.
+/// `--com-check`, whether the shell reaches Arke's folder-open COM class (`folder_com.rs`), and
+/// `--register-elevated` / `--unregister-elevated`, the short elevated run that registers that
+/// class for programs running as administrator (`machine_class.rs`). `None` for any other command
+/// line.
 pub(crate) fn run_helper(args: &[String]) -> Option<std::process::ExitCode> {
+    if let Some(code) = machine_class::run_cli(args) {
+        return Some(code);
+    }
     match args.get(1).map(String::as_str) {
         Some(picker::PICK_ARG) => {
             picker::run();
@@ -1881,6 +1887,10 @@ impl Shell for WinShell {
         )?)
     }
 
+    fn hand_drive_to_explorer(&self, root: &Path) {
+        crate::platform::windows::takeover::hand_drive_to_explorer(root);
+    }
+
     fn net_probe(&self) -> Option<std::sync::Arc<dyn arke_core::net::NetProbe>> {
         Some(std::sync::Arc::new(
             crate::platform::windows::net::WinNetProbe,
@@ -2710,15 +2720,10 @@ fn cloud_roots() -> Vec<crate::cloud_places::SyncRoot> {
             let root = roots.GetAt(ix)?;
             let path = PathBuf::from(root.Path()?.cast::<IStorageItem>()?.Path()?.to_string());
             let name = root.DisplayNameResource()?.to_string();
-            // Business accounts get folders like "OneDrive - Contoso", clearer than "OneDrive".
             let folder = path
                 .file_name()
                 .map_or_default(|n| n.to_string_lossy().into_owned());
-            let label = if name.is_empty() || folder.starts_with(&name) {
-                folder
-            } else {
-                name
-            };
+            let label = crate::cloud_places::root_label(&name, folder);
             let id = root.Id()?.to_string();
             let provider = id.split('!').next().unwrap_or_default().to_owned();
             if !out

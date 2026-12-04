@@ -404,13 +404,25 @@ impl Workspace {
 
     /// A middle click on a page's entry (Home, Settings, the Recycle Bin): the page opens in a
     /// new tab behind the active one, which stays shown. A page that exists once and is open
-    /// already isn't opened again: its tab flashes instead, as a folder's does (#599).
+    /// already isn't opened again: its tab flashes instead, as a folder's does (#599). With
+    /// `activate` (Ctrl+middle click, as for a folder, #591) the new tab, or the one already
+    /// showing the page, comes to the front instead.
     pub(super) fn open_page_in_background(
         &mut self,
         kind: PageKind,
+        activate: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if activate {
+            match kind {
+                PageKind::Home => self.open_home_fresh(true, true, window, cx),
+                PageKind::Settings => self.open_settings(&super::OpenSettings, window, cx),
+                PageKind::Recycle => self.open_recycle(true, window, cx),
+                PageKind::WhatsNew => {}
+            }
+            return;
+        }
         let existing = match kind {
             PageKind::Settings => self.pages.settings.as_ref().map(|p| &p.owner),
             PageKind::Recycle => self.pages.recycle.as_ref().map(|p| &p.owner),
@@ -433,6 +445,22 @@ impl Workspace {
         if let Some(ix) = self.tabs.iter().position(|t| t.id == back) {
             self.activate(ix, window, cx);
         }
+    }
+
+    /// A click with Ctrl on a page's entry: a new tab behind, in front with Shift too, as for a
+    /// folder (#291, #591). Returns false without Ctrl, for the caller's own click.
+    pub(super) fn ctrl_clicked_page(
+        &mut self,
+        kind: PageKind,
+        modifiers: gpui::Modifiers,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if !modifiers.control {
+            return false;
+        }
+        self.open_page_in_background(kind, modifiers.shift, window, cx);
+        true
     }
 
     /// Opens a tab for a page, at the current folder, at the end of the tabs.

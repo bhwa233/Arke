@@ -5,6 +5,8 @@ use gpui::{
     AnyElement, App, ClickEvent, Context, Entity, Subscription, Window, div, prelude::*, px, svg,
 };
 use rust_i18n::t;
+use std::collections::HashMap;
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use super::Workspace;
@@ -75,13 +77,15 @@ impl super::sidebar::Sidebar {
             .on_click(self.on_window(move |this, e: &ClickEvent, window, cx| {
                 // Home while it is shown stays: closing it would close the tab that was
                 // opened for it (#581), and File Explorer's Home doesn't toggle either.
-                this.open_home(e.modifiers().control, window, cx);
+                if !this.ctrl_clicked_page(super::pages::PageKind::Home, e.modifiers(), window, cx) {
+                    this.open_home(false, window, cx);
+                }
             }))
             // Middle click opens it in a new tab behind.
             .on_mouse_down(
                 gpui::MouseButton::Middle,
-                self.on_window(|this, _: &gpui::MouseDownEvent, window, cx| {
-                    this.open_page_in_background(super::pages::PageKind::Home, window, cx);
+                self.on_window(|this, e: &gpui::MouseDownEvent, window, cx| {
+                    this.open_page_in_background(super::pages::PageKind::Home, e.modifiers.control, window, cx);
                 }),
             )
             .on_mouse_down(
@@ -472,6 +476,51 @@ impl Workspace {
             home.set_favorites(favorites);
             home.set_names(&settings.place_names, rename);
         });
+    }
+
+    /// Gives the Home page shown the custom icons of the favorites that have one (#274), at the
+    /// size its cards draw them, asked of the media cache each frame it is drawn (so it keeps
+    /// them) as the sidebar's tiles ask for theirs. None while the favorites are hidden.
+    pub(super) fn home_sync_favorite_images(&self, window: &Window, cx: &mut Context<Self>) {
+        let Some(page) = self.home_here() else {
+            return;
+        };
+        let places = Arc::clone(&self.active_view().read(cx).places);
+        let favorites = sidebar_favorites(&places, cx);
+        let images = self.home_favorite_images(&favorites, window.scale_factor(), cx);
+        page.view
+            .update(cx, |home, cx| home.set_favorite_images(images, cx));
+    }
+
+    fn home_favorite_images(
+        &self,
+        favorites: &[Favorite],
+        scale: f32,
+        cx: &mut Context<Self>,
+    ) -> HashMap<PathBuf, Arc<gpui::RenderImage>> {
+        use crate::media::MediaKey;
+        if favorites.is_empty()
+            || super::sidebar::section_hidden(crate::settings::SidebarSection::Favorites, cx)
+        {
+            return HashMap::new();
+        }
+        let media = self.active_view().read(cx).media.clone();
+        let px = crate::media::icon_source_px(f32::from(crate::home::card_icon()), scale);
+        let keys: Vec<(PathBuf, MediaKey)> = media.update(cx, |m, _| {
+            favorites
+                .iter()
+                // Drive roots have no desktop.ini of their own to show.
+                .filter(|(path, ..)| path.parent().is_some() && m.media_allowed(path))
+                .map(|(path, ..)| (path.clone(), MediaKey::favorite_icon(path.clone(), px)))
+                .collect()
+        });
+        let workspace = cx.entity_id();
+        let wanted: Vec<MediaKey> = keys.iter().map(|(_, key)| key.clone()).collect();
+        media.update(cx, |m, cx| m.want(workspace, wanted, cx));
+        let store = media.read(cx);
+        keys.into_iter()
+            .filter_map(|(path, key)| Some((path, store.get(&key)?)))
+            .collect()
     }
 
     /// Reloads on window activation; recent files may have changed.

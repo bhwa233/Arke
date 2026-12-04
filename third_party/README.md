@@ -188,10 +188,10 @@ Zed's Windows platform crate (Apache-2.0), unchanged except for:
   borders and the other buttons still activate at once. That press is reported with `first_mouse`
   set.
 - `WindowKind::AnchoredPopup` (`src/window.rs` `WindowsWindow::new`, `popup_rect`, `activate`,
-  `set_popup_mouse_passthrough`; `src/platform.rs` `open_window`; `src/events.rs`
-  `handle_mouse_activate_msg`, `handle_hit_test_msg`). Upstream rejects popups on Windows, so
-  menus could only be drawn inside the window they belong to: near its edge they were squeezed,
-  and none could reach past it. A popup is now a `WS_POPUP` window owned by
+  `set_popup_mouse_passthrough`, `set_popup_hit_area`; `src/platform.rs` `open_window`;
+  `src/events.rs` `handle_mouse_activate_msg`, `handle_hit_test_msg`). Upstream rejects popups
+  on Windows, so menus could only be drawn inside the window they belong to: near its edge they
+  were squeezed, and none could reach past it. A popup is now a `WS_POPUP` window owned by
   `PopupOptions::parent` (it stays above it without being topmost over other programs), with
   `WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW` (no taskbar button, no Alt+Tab entry). It is made at the
   `anchor` point of `anchor_rect` plus `offset`, extending toward `gravity`, sized from
@@ -201,7 +201,9 @@ Zed's Windows platform crate (Apache-2.0), unchanged except for:
   never activated: `WM_MOUSEACTIVATE` answers `MA_NOACTIVATE`, and `activate` only shows it, so
   focus and the keyboard stay in the parent. It is all client area to hit testing, or
   `HTTRANSPARENT` after `set_popup_mouse_passthrough` (a closed menu fading out lets presses
-  through to the window below). It takes no drops.
+  through to the window below), and outside the area given with `set_popup_hit_area` (a menu's
+  panel: a press on the room around it for its shadow reaches what is below, #600). It takes no
+  drops.
 - `src/events.rs` `handle_capture_changed_msg`, `button_bit`, `handle_mouse_down_msg`,
   `handle_mouse_up_msg`, `handle_mouse_move_msg` and `src/window.rs` `pressed_buttons`: when
   another program takes the mouse capture in the middle of a press, each button still down gets a
@@ -238,6 +240,23 @@ Zed's Windows platform crate (Apache-2.0), unchanged except for:
   Asking could only fail: during a drag out of Arke it logged a "RefCell already borrowed" error on
   every mouse move. Arke's `crates/app/src/platform/windows/fileops.rs` `drag_out` holds the drag guard; the
   input count is kept by the wrapper `on_input` puts around the callback. (#338, #343)
+- `src/events.rs` `handle_hit_test_msg`, `in_client_area`: a point outside the client area (the
+  resize borders left, right and below a window without the system title bar, or the system's
+  own title bar) is left to `DefWindowProc` without asking the app where the window controls
+  are. The app answers for where it last saw the pointer, so upstream could answer a title bar
+  the pointer had just left over a resize border. The top resize band inside the client area is
+  answered as before. (#658)
+- `src/events.rs` `handle_hit_test_msg` with `gpui-pre`'s `PlatformWindow::on_hit_test_window_control`
+  (the callback takes the point now, `window.rs` hit-tests the frame on screen there): a window
+  control (the maximize button, the title bar) is answered for the point the system asks about,
+  as File Explorer answers. Upstream answered for where the app last saw the pointer, a move
+  behind: a pointer that jumped onto the maximize button and stayed got `HTCLIENT`, so Windows 11
+  showed no snap layouts. (#658)
+- `src/events.rs` `handle_nc_mouse_down_msg`, `is_resize_border` (also used by
+  `handle_set_cursor`): a left press on a resize border goes straight to `DefWindowProc` and is
+  not dispatched to GPUI, as in zed-industries/zed#67410. Upstream dispatched it first: a
+  listener that stopped it kept the window from resizing, and since the system's resize loop
+  takes the release, the others were left with a press that never ended. (#658)
 - `src/window.rs` `a11y_init`: the accessibility adapter starts out knowing the window is focused
   when it is the active window (`GetActiveWindow`, what `WM_ACTIVATE` reports), not only when it
   is the foreground window. The first `WM_ACTIVATE` comes before the adapter exists, and the
@@ -371,6 +390,18 @@ Zed's Windows platform crate (Apache-2.0), unchanged except for:
   log says how long it took (`GPU memory released`). Test:
   `releasing_idle_memory_keeps_the_device`. Worth offering upstream. (#658)
 
+## accesskit_windows 0.34.0
+
+AccessKit's Windows adapter (MIT OR Apache-2.0), which gpui-pre-windows uses, unchanged except
+for (its `CHANGELOG.md` is left out):
+
+- `src/node.rs` `NodeWrapper::accelerator_key` and `access_key`, in the `properties!` list: a
+  node's `keyboard_shortcut` and `access_key` are given to UI Automation as `AcceleratorKey` and
+  `AccessKey`. The adapter left both out, so a menu item's key ("Alt+Enter") and access key
+  ("R") never reached a screen reader, which reads them (or not) as it does for Windows' own
+  menus. Worth offering upstream. Not kept by `cargo xtask gpui-patches`: compare the copy with
+  the crates.io package of the same version by hand. (#795)
+
 ## gpui-pre 0.3.14
 
 Zed's GPUI (Apache-2.0), unchanged except for:
@@ -447,6 +478,21 @@ Zed's GPUI (Apache-2.0), unchanged except for:
   items above it rather than reading its level, read every folder as "level 1". Each row now goes
   under its parent folder's row (`crates/ui/src/a11y.rs` `a11y_tree_row`), with no change to
   layout. (#322)
+- `src/elements/div.rs` `StatefulInteractiveElement::a11y_focus_override` (applied in the
+  accessibility block of `Interactivity::prepaint`) and `src/window/a11y.rs`
+  `A11y::set_focus_override` (used in `A11yNodeBuilder::finalize`): an element can be reported
+  as the focused node wherever the keyboard focus is, while something in the window has it. It
+  wins over `aria_active_descendant` and shows in the debug tree as the active descendant. Quick
+  Look keeps the keys in the file list (the arrows move its cursor and the card follows), so a
+  screen reader kept reading the list item under it and never the preview. (#795)
+- `src/elements/div.rs` `StatefulInteractiveElement::aria_access_key` (`AriaProperties::access_key`,
+  written in `write_a11y_info`): an element's access key, as `aria_keyshortcuts` gives its
+  keyboard shortcut. A menu item's underlined letter reaches UI Automation's `AccessKey` (with the
+  copy of accesskit_windows below). (#795)
+- `src/window.rs` `draw_roots` and `src/window/a11y.rs` `A11y::set_root_bounds`: the root node
+  (the window) has the window's client area as its bounds; it had none, so UI Automation was
+  given an empty rectangle for it. NVDA's "read status bar" looks at the bottom-left corner of
+  the window's rectangle. (#795)
 - `src/platform.rs` `PlatformTextSystem::set_locale` (default: unsupported, returns `false`) and
   `src/text_system.rs` `TextSystem::set_locale`: the app sets the locale text is laid out in, which
   picks locale-specific glyphs and fallback fonts (Han characters in Traditional or Simplified

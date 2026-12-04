@@ -922,8 +922,9 @@ fn item_menu_copies_to_the_other_pane_only_when_split(cx: &mut TestAppContext) {
     );
 }
 
-/// Closing a split from the right side keeps the two folders in their on-screen order: the left
-/// one becomes the tab before.
+/// Unsplitting from the right side keeps the right side and closes the left one; splitting and
+/// unsplitting again and again leaves one tab (#796). Ctrl+Shift+T brings the closed side back
+/// as the tab before, in its on-screen order.
 #[gpui::test]
 fn unsplitting_from_the_right_keeps_the_left_side_first(cx: &mut TestAppContext) {
     let fs = FakeFs::new();
@@ -937,8 +938,33 @@ fn unsplitting_from_the_right_keeps_the_left_side_first(cx: &mut TestAppContext)
     cx.run_until_parked();
     ws.update(cx, |ws, cx| {
         assert_eq!(ws.pane_views().len(), 1);
-        assert_eq!(tab_paths(ws, cx), [Some(p(r"C:\l")), Some(p(r"C:\r"))]);
-        assert_eq!(ws.active, 1, "the side that was clicked stays in front");
+        assert_eq!(
+            tab_paths(ws, cx),
+            [Some(p(r"C:\r"))],
+            "the clicked side stays"
+        );
+    });
+    cx.simulate_keystrokes("ctrl-shift-t");
+    cx.run_until_parked();
+    ws.update(cx, |ws, cx| {
+        assert_eq!(
+            tab_paths(ws, cx),
+            [Some(p(r"C:\l")), Some(p(r"C:\r"))],
+            "the left side comes back before"
+        );
+    });
+    // Split and unsplit over and over, from either side: the tabs stay as they are.
+    for _ in 0..3 {
+        let view = ws.update(cx, |ws, _| ws.active_view().clone());
+        view.update(cx, |_, cx| cx.emit(ExplorerEvent::ToggleSplit));
+        cx.run_until_parked();
+        let view = ws.update(cx, |ws, _| ws.active_view().clone());
+        view.update(cx, |_, cx| cx.emit(ExplorerEvent::ToggleSplit));
+        cx.run_until_parked();
+    }
+    ws.update(cx, |ws, cx| {
+        assert_eq!(ws.pane_views().len(), 1);
+        assert_eq!(tab_paths(ws, cx).len(), 2, "no tabs pile up");
     });
 }
 
@@ -1218,13 +1244,13 @@ fn mouse_back_and_forward_act_on_release(cx: &mut TestAppContext) {
     use gpui::{Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, NavigationDirection};
     use gpui::{point, px};
     let fs = FakeFs::new();
-    for dir in [r"C:", r"C:", r"C:\c"] {
+    for dir in [r"C:\a", r"C:\b", r"C:\c"] {
         fs.insert_many(dir, 1);
     }
-    let (ws, cx) = setup_workspace(cx, fs, r"C:");
+    let (ws, cx) = setup_workspace(cx, fs, r"C:\a");
     let view = ws.update(cx, |ws, _| ws.active_view().clone());
-    wait_until(cx, &view, "a", loaded(r"C:"));
-    for path in [r"C:", r"C:\c"] {
+    wait_until(cx, &view, "a", loaded(r"C:\a"));
+    for path in [r"C:\b", r"C:\c"] {
         view.update(cx, |e, cx| e.navigate(p(path), NavKind::New, cx));
         wait_until(cx, &view, path, loaded(path));
     }
@@ -1260,20 +1286,20 @@ fn mouse_back_and_forward_act_on_release(cx: &mut TestAppContext) {
     std::thread::sleep(std::time::Duration::from_millis(100));
     assert_eq!(at(cx), Some(p(r"C:\c")), "a press alone doesn't navigate");
     up(cx, NavigationDirection::Back, over_list, 1);
-    wait_until(cx, &view, "back to b", loaded(r"C:"));
-    assert_eq!(at(cx), Some(p(r"C:")), "the release goes back, once");
+    wait_until(cx, &view, "back to b", loaded(r"C:\b"));
+    assert_eq!(at(cx), Some(p(r"C:\b")), "the release goes back, once");
 
     // Beside the list (the sidebar): the same.
     down(cx, NavigationDirection::Back, beside);
-    assert_eq!(at(cx), Some(p(r"C:")), "a press alone doesn't navigate");
+    assert_eq!(at(cx), Some(p(r"C:\b")), "a press alone doesn't navigate");
     up(cx, NavigationDirection::Back, beside, 1);
-    wait_until(cx, &view, "back to a", loaded(r"C:"));
-    assert_eq!(at(cx), Some(p(r"C:")), "the release goes back, once");
+    wait_until(cx, &view, "back to a", loaded(r"C:\a"));
+    assert_eq!(at(cx), Some(p(r"C:\a")), "the release goes back, once");
     down(cx, NavigationDirection::Forward, beside);
-    assert_eq!(at(cx), Some(p(r"C:")), "a press alone doesn't navigate");
+    assert_eq!(at(cx), Some(p(r"C:\a")), "a press alone doesn't navigate");
     up(cx, NavigationDirection::Forward, beside, 1);
-    wait_until(cx, &view, "forward to b", loaded(r"C:"));
-    assert_eq!(at(cx), Some(p(r"C:")), "the release goes forward, once");
+    wait_until(cx, &view, "forward to b", loaded(r"C:\b"));
+    assert_eq!(at(cx), Some(p(r"C:\b")), "the release goes forward, once");
 
     // A release that went to another window is a cancel (no click), not a navigation.
     let nowhere = point(px(-100_000.), px(-100_000.));
@@ -1281,7 +1307,7 @@ fn mouse_back_and_forward_act_on_release(cx: &mut TestAppContext) {
     up(cx, NavigationDirection::Forward, nowhere, 0);
     assert_eq!(
         at(cx),
-        Some(p(r"C:")),
+        Some(p(r"C:\b")),
         "a cancelled press doesn't navigate"
     );
 }
@@ -2789,18 +2815,18 @@ fn opening_a_folder_already_in_a_tab_switches_to_it(cx: &mut TestAppContext) {
 #[gpui::test]
 fn reopen_closed_tab_is_always_in_the_tab_and_window_menus(cx: &mut TestAppContext) {
     let fs = FakeFs::new();
-    fs.insert_many(r"C:", 1);
-    fs.insert_many(r"C:", 1);
-    let (ws, cx) = setup_workspace(cx, fs, r"C:");
+    fs.insert_many(r"C:\a", 1);
+    fs.insert_many(r"C:\b", 1);
+    let (ws, cx) = setup_workspace(cx, fs, r"C:\a");
     let view = ws.update(cx, |ws, _| ws.active_view().clone());
-    wait_until(cx, &view, "load", loaded(r"C:"));
+    wait_until(cx, &view, "load", loaded(r"C:\a"));
     let reopen = t!("sidebar.reopen_closed_tab").into_owned();
 
     assert!(side_menus::tab_menu_labels(cx, 0).contains(&reopen));
     side_menus::pick(cx, &reopen);
     assert_eq!(tab_count(&ws, cx), 1, "nothing to reopen yet");
 
-    open_tabs(&ws, cx, &[r"C:"]);
+    open_tabs(&ws, cx, &[r"C:\b"]);
     cx.dispatch_action(crate::workspace::CloseTab);
     cx.run_until_parked();
     assert_eq!(tab_count(&ws, cx), 1);
@@ -2813,7 +2839,7 @@ fn reopen_closed_tab_is_always_in_the_tab_and_window_menus(cx: &mut TestAppConte
     assert!(labels.contains(&reopen), "{labels:?}");
     side_menus::pick(cx, &reopen);
     ws.update(cx, |ws, cx| {
-        assert_eq!(tab_paths(ws, cx), [Some(p(r"C:")), Some(p(r"C:"))]);
+        assert_eq!(tab_paths(ws, cx), [Some(p(r"C:\a")), Some(p(r"C:\b"))]);
     });
 }
 
@@ -3979,6 +4005,101 @@ fn middle_click_opens_pages_in_background_tabs(cx: &mut TestAppContext) {
         ],
         "Settings, already open, isn't opened twice"
     );
+}
+
+/// #591: Ctrl+middle click on Home, the Recycle Bin or Settings opens the page in a new tab and
+/// switches to it, as it does for a folder; Ctrl+click on an open Settings keeps it open.
+#[gpui::test]
+fn ctrl_middle_click_opens_pages_in_front_tabs(cx: &mut TestAppContext) {
+    use gpui::{Modifiers, MouseButton};
+    let fs = FakeFs::new();
+    fs.insert_many(r"C:\a", 1);
+    let (ws, cx) = setup_workspace(cx, fs, r"C:\a");
+    let first = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &first, "load", loaded(r"C:\a"));
+    let ctrl_middle = |cx: &mut VisualTestContext, selector: &'static str| {
+        cx.run_until_parked();
+        let at = cx
+            .debug_bounds(selector)
+            .unwrap_or_else(|| panic!("{selector} should be drawn"))
+            .center();
+        cx.simulate_mouse_down(at, MouseButton::Middle, Modifiers::control());
+        cx.simulate_mouse_up(at, MouseButton::Middle, Modifiers::control());
+        cx.run_until_parked();
+    };
+    ctrl_middle(cx, "open-home");
+    assert_eq!(
+        active(&ws, cx),
+        1,
+        "Ctrl+middle click on Home switches to its tab"
+    );
+    ws.update_in(cx, |ws, window, cx| ws.activate(0, window, cx));
+    ctrl_middle(cx, "open-recycle");
+    assert_eq!(
+        active(&ws, cx),
+        2,
+        "Ctrl+middle click on the Recycle Bin switches to it"
+    );
+    ws.update_in(cx, |ws, window, cx| ws.activate(0, window, cx));
+    ctrl_middle(cx, "open-settings");
+    assert_eq!(
+        active(&ws, cx),
+        3,
+        "Ctrl+middle click on Settings switches to it"
+    );
+    // Settings is open and shown: Ctrl+click on its button doesn't close it.
+    click_drawn_with(cx, "open-settings", Modifiers::control());
+    assert_eq!(
+        tab_names(cx).len(),
+        4,
+        "Ctrl+click on an open Settings closes nothing"
+    );
+    assert_eq!(active(&ws, cx), 3);
+    // Ctrl+middle click on a page open in another tab switches to that tab.
+    ws.update_in(cx, |ws, window, cx| ws.activate(0, window, cx));
+    ctrl_middle(cx, "open-settings");
+    assert_eq!(active(&ws, cx), 3, "the open Settings comes to the front");
+    assert_eq!(tab_names(cx).len(), 4, "and isn't opened twice");
+}
+
+/// #591: Ctrl+click on Home, the Recycle Bin or Settings opens the page in a new tab behind the
+/// one shown, as it does for a folder; Ctrl+Shift+click opens it in front.
+#[gpui::test]
+fn ctrl_click_opens_pages_in_background_tabs(cx: &mut TestAppContext) {
+    use gpui::Modifiers;
+    let fs = FakeFs::new();
+    fs.insert_many(r"C:\a", 1);
+    let (ws, cx) = setup_workspace(cx, fs, r"C:\a");
+    let first = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &first, "load", loaded(r"C:\a"));
+    for selector in ["open-home", "open-recycle", "open-settings"] {
+        click_drawn_with(cx, selector, Modifiers::control());
+        assert_eq!(
+            active(&ws, cx),
+            0,
+            "Ctrl+click on {selector} leaves the tab shown"
+        );
+    }
+    assert_eq!(
+        tab_names(cx),
+        [
+            "a".to_owned(),
+            t!("home.title").into_owned(),
+            t!("recycle.title").into_owned(),
+            t!("settings.title").into_owned()
+        ]
+    );
+    // Settings is open already: Ctrl+click flashes its tab, as a middle click does.
+    click_drawn_with(cx, "open-settings", Modifiers::control());
+    assert_eq!(active(&ws, cx), 0);
+    assert_eq!(tab_names(cx).len(), 4, "Settings isn't opened twice");
+    click_drawn_with(cx, "open-home", Modifiers::control_shift());
+    assert_eq!(
+        active(&ws, cx),
+        4,
+        "Ctrl+Shift+click switches to the new Home tab"
+    );
+    assert_eq!(tab_names(cx).len(), 5);
 }
 
 /// A split pane drops the Type column only when its columns leave Name less than its minimum:

@@ -272,6 +272,12 @@ fn code_stays_in_its_layer() {
 
 /// The controls that stay local ("file function"), each with why it isn't a component.
 const STAYS_LOCAL: &[&str] = &[
+    // A row of the network dialog's chips read as one radio group, one Tab stop whose arrows
+    // pick (#795): the chips are the dialog's own, and the settings' radio group draws tiles.
+    "net_dialog.rs chip_group",
+    // The open menu's rows as a screen reader is told them, never drawn: the menu draws its
+    // rows with MenuRow in its own window.
+    "workspace/sidebar/menu.rs told_menu_rows",
     // The list's check boxes show only on hover or while something is checked, inside the
     // row's own hit area (the row takes the click); Checkbox draws a box that is always there.
     "explorer/checks.rs item_checkbox",
@@ -1389,6 +1395,10 @@ const MOVE_LATER_AT_MOST: usize = 0;
 /// Every `*_for_test` function outside test files, keyed `crate/path name`, with why the test
 /// can't use the window instead.
 const TEST_HOOKS: &[(&str, &str)] = &[
+    (
+        "app/platform/windows/machine_class.rs set_for_test",
+        SETS_UP,
+    ),
     ("app/explorer/elevate.rs run_elevated_for_test", INSIDE),
     ("app/archive_password.rs appears_for_test", MOTION),
     ("app/explorer/confirm.rs confirm_pressed_for_test", DRAWN),
@@ -1484,6 +1494,8 @@ const TEST_HOOKS: &[(&str, &str)] = &[
         REACHES,
     ),
     ("app/workspace/dialogs.rs net_dialog_for_test", REACHES),
+    // Asks as an extraction does, without a real encrypted archive to extract.
+    ("app/workspace/dialogs.rs ask_password_for_test", REACHES),
     ("app/workspace/home_page.rs home_card_drag_for_test", MOTION),
     ("app/workspace/nav.rs run_menu_row_for_test", INSIDE),
     ("app/workspace/recycle_page.rs recycle_for_test", REACHES),

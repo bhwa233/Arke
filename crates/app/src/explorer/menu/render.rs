@@ -23,7 +23,7 @@ use crate::theme::{self, UiFont as _};
 
 /// A row's text with its access key underlined, when the underlines are shown. The CJK form
 /// writes the key after the text, as `(O)`, which is there whether underlined or not.
-fn access_text(label: SharedString, access: Option<Access>, cues: Cues) -> AnyElement {
+pub(crate) fn access_text(label: SharedString, access: Option<Access>, cues: Cues) -> AnyElement {
     let Some(access) = access else {
         return label.into_any_element();
     };
@@ -359,6 +359,7 @@ impl Explorer {
         menu: &ContextMenu,
         level: usize,
         items: &[MenuItem],
+        lit: Option<usize>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         div()
@@ -371,7 +372,7 @@ impl Explorer {
                 div()
                     .id(("menu-action", ix))
                     .debug_selector(move || format!("menu-action-{command:?}"))
-                    .a11y_menu_item(item.label.clone(), enabled, false, false)
+                    .a11y_menu_item(item.label.clone(), enabled, false, lit == Some(ix))
                     .flex_1()
                     .py(theme::s_6())
                     .flex()
@@ -397,6 +398,10 @@ impl Explorer {
                             ))
                     })
                     .when(!enabled, |d| d.text_color(theme::text_disabled()))
+                    // The keyboard's highlight, as on a row.
+                    .when(lit == Some(ix), |d| {
+                        d.bg(theme::wash_strong()).text_color(theme::text())
+                    })
                     .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
                         if *hovered {
                             this.hover_row(level, ix, false, cx);
@@ -619,7 +624,13 @@ impl Explorer {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         if let MenuEntry::Actions(items) = entry {
-            return Self::render_action_row(menu, level, items, cx);
+            return Self::render_action_row(
+                menu,
+                level,
+                items,
+                highlighted.then_some(menu.action),
+                cx,
+            );
         }
         if let MenuEntry::Tags(state) = entry {
             return Self::render_tag_strip(menu, level, *state, cx);
@@ -826,6 +837,10 @@ fn menu_a11y_label(menu: &ContextMenu) -> SharedString {
 /// The levels are drawn in popup windows that are never activated, and a screen reader follows
 /// the focus of the active window only; the keys stay in the menu's own window, so its rows are
 /// told from there too (#322).
+///
+/// Each row tells its key (Alt+Enter) and its access key (R) the way a Windows menu item does,
+/// as UI Automation's `AcceleratorKey` and `AccessKey`, and the screen reader decides whether to
+/// read them (#795).
 fn menu_a11y_items(menu: &ContextMenu) -> Vec<AnyElement> {
     let mut items = Vec::new();
     for (ix, entry) in menu.level(menu.open.len()).iter().enumerate() {
@@ -834,7 +849,16 @@ fn menu_a11y_items(menu: &ContextMenu) -> Vec<AnyElement> {
                 items.push(
                     div()
                         .id(("menu-a11y-action", ax))
-                        .a11y_menu_item(item.label.clone(), item.enabled, false, false)
+                        .a11y_menu_item(
+                            item.label.clone(),
+                            item.enabled,
+                            false,
+                            menu.highlighted == Some(ix) && menu.action == ax,
+                        )
+                        .when_some(item.shortcut, StatefulInteractiveElement::aria_keyshortcuts)
+                        .when_some(item.access, |d, access| {
+                            d.aria_access_key(access_key_text(access))
+                        })
                         .into_any_element(),
                 );
             }
@@ -849,11 +873,24 @@ fn menu_a11y_items(menu: &ContextMenu) -> Vec<AnyElement> {
                         menu.highlighted == Some(ix),
                     )
                     .when(parts.submenu, |d| d.aria_expanded(false))
+                    .when_some(
+                        parts.shortcut,
+                        StatefulInteractiveElement::aria_keyshortcuts,
+                    )
+                    .when_some(parts.access, |d, access| {
+                        d.aria_access_key(access_key_text(access))
+                    })
                     .into_any_element(),
             );
         }
     }
     items
+}
+
+/// An access key as UI Automation's `AccessKey` gives it for a menu item: the letter, as the menu
+/// underlines it ("R" for "Properties (R)").
+pub(crate) fn access_key_text(access: Access) -> String {
+    access.key.to_uppercase().collect()
 }
 
 impl RowParts {

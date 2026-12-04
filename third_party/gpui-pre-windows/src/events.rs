@@ -1256,8 +1256,26 @@ impl WindowsWindowInner {
 
     fn handle_hit_test_msg(&self, handle: HWND, lparam: LPARAM) -> Option<isize> {
         if self.popup {
-            // Arke: a popup is all client area, or lets the mouse through (a menu fading out).
-            return Some(if self.mouse_passthrough.get() {
+            // Arke: a popup is all client area, or lets the mouse through: all of it while a
+            // menu fades out, and outside its hit area (the room around a menu's panel for the
+            // shadow), so a press there reaches what is below, as File Explorer's menus do.
+            // Windows passes such a press only to a window of this thread: over the desktop or
+            // another program the popup takes it itself, and closes, rather than it going nowhere.
+            let through = self.mouse_passthrough.get()
+                || self.hit_area.get().is_some_and(|area| {
+                    let screen = POINT {
+                        x: lparam.signed_loword().into(),
+                        y: lparam.signed_hiword().into(),
+                    };
+                    let mut at = screen;
+                    unsafe { ScreenToClient(handle, &mut at) }.as_bool()
+                        && !(area.left <= at.x
+                            && at.x < area.right
+                            && area.top <= at.y
+                            && at.y < area.bottom)
+                        && thread_window_under(handle, screen)
+                });
+            return Some(if through {
                 HTTRANSPARENT as isize
             } else {
                 HTCLIENT as isize
@@ -1267,72 +1285,84 @@ impl WindowsWindowInner {
             return None;
         }
 
+        let mut cursor_point = POINT {
+            x: lparam.signed_loword().into(),
+            y: lparam.signed_hiword().into(),
+        };
+        unsafe { ScreenToClient(handle, &mut cursor_point).ok().log_err() };
+
+        if self.hide_title_bar {
+            let dpi = unsafe { GetDpiForWindow(handle) };
+            // We do not use the OS title bar, so the default `DefWindowProcW` will only register a 1px edge for resizes
+            // We need to calculate the frame thickness ourselves and do the hit test manually.
+            let frame_y = get_frame_thicknessx(dpi);
+            let frame_x = get_frame_thicknessy(dpi);
+            if self.is_resizable
+                && !self.state.is_maximized()
+                && 0 <= cursor_point.y
+                && cursor_point.y <= frame_y
+            {
+                // x-axis actually goes from -frame_x to 0
+                return Some(if cursor_point.x <= 0 {
+                    HTTOPLEFT
+                } else {
+                    let mut rect = Default::default();
+                    unsafe { GetWindowRect(handle, &mut rect) }.log_err();
+                    // right and bottom bounds of RECT are exclusive, thus `-1`
+                    let right = rect.right - rect.left - 1;
+                    // the bounds include the padding frames, so accommodate for both of them
+                    if right - 2 * frame_x <= cursor_point.x {
+                        HTTOPRIGHT
+                    } else {
+                        HTTOP
+                    }
+                } as _);
+            }
+        }
+
+        // Arke (#658): the frame around the client area (the resize borders left, right and
+        // below, and the system's title bar when it draws one) is the system's to answer. The
+        // window controls are areas of the client, and the app answers for the point where it
+        // last saw the pointer, not this one: asked out here, a title bar the pointer just left
+        // could take the border's place. So it isn't asked.
+        let mut client = RECT::default();
+        if unsafe { GetClientRect(handle, &mut client) }.is_ok()
+            && !in_client_area(cursor_point, &client)
+        {
+            return None;
+        }
+
         // Arke: not asked during a modal drag, when the app can't answer (see `begin_modal_drag`).
         let callback = if in_modal_drag() {
             None
         } else {
             self.state.callbacks.hit_test_window_control.take()
         };
-        let drag_area = if let Some(mut callback) = callback {
-            let area = callback();
-            self.state
-                .callbacks
-                .hit_test_window_control
-                .set(Some(callback));
-            area.and_then(|area| match area {
-                WindowControlArea::Drag if self.is_movable => Some(HTCAPTION as _),
-                WindowControlArea::Drag => None,
-                WindowControlArea::Close => Some(HTCLOSE as _),
-                WindowControlArea::Max if self.is_resizable => Some(HTMAXBUTTON as _),
-                WindowControlArea::Max if self.is_movable => Some(HTCAPTION as _),
-                WindowControlArea::Max => Some(HTNOWHERE as _),
-                WindowControlArea::Min if self.is_minimizable => Some(HTMINBUTTON as _),
-                WindowControlArea::Min if self.is_movable => Some(HTCAPTION as _),
-                WindowControlArea::Min => Some(HTNOWHERE as _),
-            })
-        } else {
-            None
-        };
-
-        if !self.hide_title_bar {
-            // If the OS draws the title bar, we don't need to handle hit test messages.
-            return drag_area;
-        }
-
-        let dpi = unsafe { GetDpiForWindow(handle) };
-        // We do not use the OS title bar, so the default `DefWindowProcW` will only register a 1px edge for resizes
-        // We need to calculate the frame thickness ourselves and do the hit test manually.
-        let frame_y = get_frame_thicknessx(dpi);
-        let frame_x = get_frame_thicknessy(dpi);
-        let mut cursor_point = POINT {
-            x: lparam.signed_loword().into(),
-            y: lparam.signed_hiword().into(),
-        };
-
-        unsafe { ScreenToClient(handle, &mut cursor_point).ok().log_err() };
-        if self.is_resizable
-            && !self.state.is_maximized()
-            && 0 <= cursor_point.y
-            && cursor_point.y <= frame_y
-        {
-            // x-axis actually goes from -frame_x to 0
-            return Some(if cursor_point.x <= 0 {
-                HTTOPLEFT
-            } else {
-                let mut rect = Default::default();
-                unsafe { GetWindowRect(handle, &mut rect) }.log_err();
-                // right and bottom bounds of RECT are exclusive, thus `-1`
-                let right = rect.right - rect.left - 1;
-                // the bounds include the padding frames, so accommodate for both of them
-                if right - 2 * frame_x <= cursor_point.x {
-                    HTTOPRIGHT
-                } else {
-                    HTTOP
-                }
-            } as _);
-        }
-
-        drag_area
+        let mut callback = callback?;
+        // Arke: asked for this point, which the system asks about, as File Explorer answers; the
+        // point where the app last saw the pointer is a move behind (the pointer jumped onto the
+        // maximize button: no snap layouts, #658).
+        let scale_factor = self.state.scale_factor.get();
+        let area = callback(logical_point(
+            cursor_point.x as f32,
+            cursor_point.y as f32,
+            scale_factor,
+        ));
+        self.state
+            .callbacks
+            .hit_test_window_control
+            .set(Some(callback));
+        area.and_then(|area| match area {
+            WindowControlArea::Drag if self.is_movable => Some(HTCAPTION as _),
+            WindowControlArea::Drag => None,
+            WindowControlArea::Close => Some(HTCLOSE as _),
+            WindowControlArea::Max if self.is_resizable => Some(HTMAXBUTTON as _),
+            WindowControlArea::Max if self.is_movable => Some(HTCAPTION as _),
+            WindowControlArea::Max => Some(HTNOWHERE as _),
+            WindowControlArea::Min if self.is_minimizable => Some(HTMINBUTTON as _),
+            WindowControlArea::Min if self.is_movable => Some(HTCAPTION as _),
+            WindowControlArea::Min => Some(HTNOWHERE as _),
+        })
     }
 
     fn handle_nc_mouse_move_msg(&self, handle: HWND, lparam: LPARAM) -> Option<isize> {
@@ -1365,6 +1395,13 @@ impl WindowsWindowInner {
         wparam: WPARAM,
         lparam: LPARAM,
     ) -> Option<isize> {
+        // Arke (#658, zed-industries/zed#67410): a left press on a resize border starts the
+        // system's resize loop in `DefWindowProc`, which also takes the release. It doesn't reach
+        // the app: a listener that kept it (stopped its propagation) would leave the window
+        // unable to resize, and the others would be left holding a press with no release.
+        if button == MouseButton::Left && is_resize_border(wparam.0 as u32) {
+            return None;
+        }
         if let Some(mut func) = self.state.callbacks.input.take() {
             let scale_factor = self.state.scale_factor.get();
             let mut cursor_point = POINT {
@@ -1489,17 +1526,7 @@ impl WindowsWindowInner {
 
     fn handle_set_cursor(&self, handle: HWND, lparam: LPARAM) -> Option<isize> {
         if unsafe { !IsWindowEnabled(handle).as_bool() }
-            || matches!(
-                lparam.loword() as u32,
-                HTLEFT
-                    | HTRIGHT
-                    | HTTOP
-                    | HTTOPLEFT
-                    | HTTOPRIGHT
-                    | HTBOTTOM
-                    | HTBOTTOMLEFT
-                    | HTBOTTOMRIGHT
-            )
+            || is_resize_border(u32::from(lparam.loword()))
         {
             return None;
         }
@@ -2135,6 +2162,29 @@ fn get_frame_thicknessy(dpi: u32) -> i32 {
     resize_frame_thickness + padding_thickness
 }
 
+/// Arke: whether hit-test code `hit` is one of the resize borders, where the system shows the
+/// resize cursor and a left press starts its resize loop.
+pub(crate) const fn is_resize_border(hit: u32) -> bool {
+    matches!(
+        hit,
+        HTLEFT
+            | HTRIGHT
+            | HTTOP
+            | HTTOPLEFT
+            | HTTOPRIGHT
+            | HTBOTTOM
+            | HTBOTTOMLEFT
+            | HTBOTTOMRIGHT
+    )
+}
+
+/// Arke (#658): whether `at`, in client coordinates, is in the client area `client` (from
+/// `GetClientRect`; right and bottom exclusive). Outside it is the window's frame, which the
+/// system hit-tests (see `handle_hit_test_msg`).
+pub(crate) const fn in_client_area(at: POINT, client: &RECT) -> bool {
+    client.left <= at.x && at.x < client.right && client.top <= at.y && at.y < client.bottom
+}
+
 /// What `WM_MOUSEACTIVATE` answers for a press on an inactive window, from the hit-test code and
 /// the mouse message (the low and high words of its `lParam`).
 ///
@@ -2149,6 +2199,48 @@ pub(crate) fn mouse_activate_answer(hit_test: u32, mouse_message: u32) -> u32 {
     } else {
         MA_ACTIVATE
     }
+}
+
+/// Arke: whether a visible window of this thread other than `popup` (the window the popup belongs
+/// to, the menu a submenu was opened from) is under screen point `at`. Windows passes a press a
+/// popup lets through (`HTTRANSPARENT`) only to those.
+fn thread_window_under(popup: HWND, at: POINT) -> bool {
+    struct Search {
+        popup: HWND,
+        at: POINT,
+        found: bool,
+    }
+    unsafe extern "system" fn visit(hwnd: HWND, data: LPARAM) -> windows::core::BOOL {
+        // SAFETY: `data` is the `Search` passed below, alive while EnumThreadWindows runs.
+        let search = unsafe { &mut *(data.0 as *mut Search) };
+        let mut rect = RECT::default();
+        if hwnd != search.popup
+            && unsafe { IsWindowVisible(hwnd) }.as_bool()
+            && unsafe { GetWindowRect(hwnd, &mut rect) }.is_ok()
+            && rect.left <= search.at.x
+            && search.at.x < rect.right
+            && rect.top <= search.at.y
+            && search.at.y < rect.bottom
+        {
+            search.found = true;
+            return FALSE;
+        }
+        TRUE
+    }
+    let mut search = Search {
+        popup,
+        at,
+        found: false,
+    };
+    // Ignored: it reports an error when `visit` stops it early, which is a find.
+    let _ = unsafe {
+        EnumThreadWindows(
+            windows::Win32::System::Threading::GetCurrentThreadId(),
+            Some(visit),
+            LPARAM((&raw mut search) as isize),
+        )
+    };
+    search.found
 }
 
 /// Arke: a touch event for GPUI's recognizer (see `handle_pointer_msg`).
@@ -2198,8 +2290,70 @@ fn notify_frame_changed(handle: HWND) {
 
 #[cfg(test)]
 mod tests {
-    use super::mouse_activate_answer;
+    use super::{in_client_area, is_resize_border, mouse_activate_answer};
+    use windows::Win32::Foundation::{POINT, RECT};
     use windows::Win32::UI::WindowsAndMessaging::*;
+
+    /// #658: the frame left, right and below a window without the system title bar (outside the
+    /// client area) is left to the system, which answers the resize borders there; the app's
+    /// window controls are only asked about the client area.
+    #[test]
+    fn the_frame_around_the_client_area_is_the_systems() {
+        let client = RECT {
+            left: 0,
+            top: 0,
+            right: 800,
+            bottom: 600,
+        };
+        let at = |x, y| POINT { x, y };
+        for inside in [at(0, 0), at(799, 0), at(0, 599), at(799, 599), at(400, 300)] {
+            assert!(in_client_area(inside, &client), "{inside:?}");
+        }
+        // The resize borders: left (negative x), right (x from the width on), below (y from the
+        // height on), and the corners between them.
+        for frame in [
+            at(-1, 300),
+            at(-8, 300),
+            at(800, 300),
+            at(807, 300),
+            at(400, 600),
+            at(400, 607),
+            at(-4, 604),
+            at(804, 604),
+            at(400, -1),
+        ] {
+            assert!(!in_client_area(frame, &client), "{frame:?}");
+        }
+    }
+
+    /// #658: a left press on any of these goes to the system's resize loop and not to the app.
+    #[test]
+    fn the_resize_borders_are_told_apart_from_the_rest() {
+        for hit in [
+            HTLEFT,
+            HTRIGHT,
+            HTTOP,
+            HTTOPLEFT,
+            HTTOPRIGHT,
+            HTBOTTOM,
+            HTBOTTOMLEFT,
+            HTBOTTOMRIGHT,
+        ] {
+            assert!(is_resize_border(hit), "{hit}");
+        }
+        for hit in [
+            HTCLIENT,
+            HTCAPTION,
+            HTCLOSE,
+            HTMAXBUTTON,
+            HTMINBUTTON,
+            HTBORDER,
+            HTNOWHERE,
+            HTSYSMENU,
+        ] {
+            assert!(!is_resize_border(hit), "{hit}");
+        }
+    }
 
     #[test]
     fn left_presses_in_the_client_area_wait_for_the_release() {

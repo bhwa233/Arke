@@ -50,6 +50,7 @@ mod folder_views;
 mod follow_rename;
 mod idle;
 mod integration_api;
+mod keyboard_reach;
 mod lazy_submenus;
 mod list_inset;
 #[cfg(windows)]
@@ -446,6 +447,8 @@ struct FakeShell {
     native_properties: Mutex<Vec<Vec<PathBuf>>>,
     /// Drives holding a blank disc.
     blank_discs: Mutex<Vec<PathBuf>>,
+    /// Drives handed to File Explorer (`hand_drive_to_explorer`).
+    pub(crate) handed_drives: Mutex<Vec<PathBuf>>,
     /// Operations run as administrator ("Continue as administrator", #586).
     elevated: Mutex<Vec<crate::shell::SettledOp>>,
     /// Copies and moves run as settled with the user (`Shell::file_op_settled`).
@@ -1417,6 +1420,10 @@ impl Shell for FakeShell {
         Ok(())
     }
 
+    fn hand_drive_to_explorer(&self, root: &Path) {
+        self.handed_drives.lock().push(root.to_path_buf());
+    }
+
     fn is_optical(&self, root: &Path) -> bool {
         self.blank_discs.lock().iter().any(|d| d == root)
     }
@@ -2087,8 +2094,9 @@ fn middle_click_drawn(cx: &mut VisualTestContext, selector: &'static str) {
 
 /// Opens Home from the sidebar's Home row; `new_tab`: with Ctrl held, in a new tab.
 fn open_home(cx: &mut VisualTestContext, new_tab: bool) {
+    // Ctrl alone opens it behind (#591): Ctrl+Shift opens it in front.
     let modifiers = if new_tab {
-        gpui::Modifiers::control()
+        gpui::Modifiers::control_shift()
     } else {
         gpui::Modifiers::none()
     };

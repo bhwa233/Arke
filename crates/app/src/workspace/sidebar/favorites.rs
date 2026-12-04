@@ -399,10 +399,18 @@ impl Sidebar {
         (out, Some(start))
     }
 
+    /// Physical size a favorite's custom icon, drawn `size` wide, is asked for at: by the
+    /// window's scale, not the active view's, which a Home or Settings page leaves at 1 and so
+    /// had the icons asked for too small and stretched (#761).
+    pub(crate) fn favorite_icon_px(&self, size: Pixels) -> u32 {
+        crate::media::icon_source_px(f32::from(size), self.window_scale.get())
+    }
+
     /// The custom icons of the favorite folders that have one (#274), drawn `size` wide: asked of
     /// the media cache each frame the tiles draw (so it keeps them), and `None` for the rest,
     /// which keep their own icon. Only on local disks, where the list asks for folder icons too.
-    fn favorite_icons(
+    /// The collapsed sidebar's column asks for them too (#808).
+    pub(in crate::workspace) fn favorite_icons(
         &self,
         favorites: &[(PathBuf, String, Icon)],
         size: Pixels,
@@ -412,7 +420,7 @@ impl Sidebar {
             return vec![None; favorites.len()];
         };
         let media = view.read(cx).media.clone();
-        let px = view.read(cx).icon_px_for(size);
+        let px = self.favorite_icon_px(size);
         let keys: Vec<Option<crate::media::MediaKey>> = media.update(cx, |m, _| {
             favorites
                 .iter()
@@ -445,6 +453,7 @@ impl Sidebar {
                 SidebarAction::SetRecyclePinned(false),
             ),
         ];
+        let row_menu = menu.clone();
         let row = div()
             .id("open-recycle")
             .debug_selector(|| "open-recycle".to_owned())
@@ -481,12 +490,15 @@ impl Sidebar {
                     .child(t!("recycle.title").into_owned()),
             )
             .on_click(self.on_window(move |this, e: &ClickEvent, window, cx| {
-                this.open_recycle(e.modifiers().control, window, cx);
+                let kind = super::super::pages::PageKind::Recycle;
+                if !this.ctrl_clicked_page(kind, e.modifiers(), window, cx) {
+                    this.open_recycle(false, window, cx);
+                }
             }))
             .on_mouse_down(
                 MouseButton::Middle,
-                self.on_window(|this, _: &MouseDownEvent, window, cx| {
-                    this.open_page_in_background(super::super::pages::PageKind::Recycle, window, cx);
+                self.on_window(|this, e: &MouseDownEvent, window, cx| {
+                    this.open_page_in_background(super::super::pages::PageKind::Recycle, e.modifiers.control, window, cx);
                 }),
             )
             .on_mouse_down(
@@ -499,11 +511,12 @@ impl Sidebar {
             row,
             gpui::SharedString::from("recycle"),
             open,
-            || super::super::sidebar_keys::NavRow {
+            move || super::super::sidebar_keys::NavRow {
                 depth: 1,
                 expanded: None,
                 open: std::rc::Rc::new(|this, window, cx| this.open_recycle(false, window, cx)),
                 expand: None,
+                menu: Some(std::rc::Rc::new(move |_, _| row_menu.clone())),
             },
             self.workspace.clone(),
         )

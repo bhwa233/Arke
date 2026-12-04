@@ -36,6 +36,26 @@ pub(crate) use super::windows::openinfolder::{
     Linger as ShowInFolder, start as catch_show_in_folder,
 };
 
+// Programs running as administrator, which the per-user registration doesn't reach (Windows: Arke's
+// COM class registered machine-wide with administrator approval, #451): what Settings shows about
+// it, and asking for approval again.
+#[cfg(all(windows, test))]
+pub(crate) use super::windows::machine_class::{
+    Job as AdminProgramsJob, Status as AdminProgramsStatus,
+    set_for_test as set_admin_programs_for_test,
+};
+#[cfg(windows)]
+pub(crate) use super::windows::machine_class::{
+    fix as fix_admin_programs, status as admin_programs_status,
+};
+
+/// Redraws the view of `cx` when what Settings shows about programs run as administrator changes
+/// (`redraw::follow`).
+#[cfg(windows)]
+pub(crate) fn observe_admin_programs<V: 'static>(cx: &mut gpui::Context<V>) -> gpui::Subscription {
+    cx.observe_global::<super::windows::machine_class::State>(|_, cx| cx.notify())
+}
+
 // The registration that makes Arke the file manager: whether this process may touch it, keeping
 // it in step with the setting, `--restore-explorer`, and what it is now (for a bug report).
 #[cfg(windows)]
