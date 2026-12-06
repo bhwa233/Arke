@@ -801,9 +801,12 @@ pub(super) fn title_workspaces_control_of(
         .variant(crate::components::ButtonVariant::Quiet)
         .size(crate::components::ButtonSize::Small)
         .icon(Icon::Workspaces)
+        .key_stop()
         .into_div()
         .relative()
-        .aria_expanded(open)
+        .a11y_open_close(open, ws.clone(), |this: &mut Workspace, _, cx| {
+            this.toggle_workspaces_dropdown(cx);
+        })
         .max_w(theme::scaled_px(200.))
         .when(open, |d| {
             d.bg(theme::wash_strong()).text_color(theme::text())
