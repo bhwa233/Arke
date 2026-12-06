@@ -50,7 +50,8 @@ impl Explorer {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let focused = state == layout::SearchBox::Typing;
-        let active = !self.query.is_empty() || (self.search.mode && !self.in_tag_view());
+        let active = !self.query.is_empty()
+            || ((self.search.mode || self.search.waiting.is_some()) && !self.in_tag_view());
         let collapsed = width <= theme::h_ctl();
         // Not in use but holding text: it shows from its start and ends in "…"; the tooltip has
         // all of it.

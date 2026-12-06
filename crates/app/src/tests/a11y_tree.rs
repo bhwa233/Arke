@@ -342,6 +342,73 @@ fn the_pane_row_works_from_the_keyboard(cx: &mut TestAppContext) {
 /// the list, as in File Explorer (#795), Alt+Down enters the panel, the arrows reach every
 /// control inside and Tab leaves it. The pane row (sort, view, preview, split...) is one Tab stop:
 /// Tab goes over its buttons in one step (#322).
+/// With subfolders as the default scope, the box still shows the folder until something is typed,
+/// as File Explorer's does: Tab goes on from the empty box to the folder's own files, not to an
+/// empty list of results, and the first character starts the subfolder search (#795).
+#[gpui::test]
+fn an_empty_search_box_leaves_the_folder_in_the_list(cx: &mut TestAppContext) {
+    use crate::explorer::scope::Scope;
+    let (_ws, cx) = window(cx);
+    cx.update(|_, cx| {
+        crate::settings::SettingsStore::global(cx).update(cx, |s, cx| {
+            s.update(|st| st.search_default = Scope::Subfolders, cx);
+        });
+    });
+    let stop = |cx: &mut VisualTestContext| {
+        tree(cx);
+        super::sidebar_keys::keyboard_stop(cx)
+    };
+    // The list's name and how many rows it has.
+    let list = |cx: &mut VisualTestContext| {
+        super::screen::connect(cx);
+        let screen = super::screen::Screen::read(cx);
+        let node = screen
+            .nodes()
+            .find(|n| n.made_as("file-list"))
+            .expect("a file list");
+        let rows = node
+            .descendants()
+            .iter()
+            .filter(|n| n.role() == "ListBoxOption")
+            .count();
+        (node.label().to_owned(), rows)
+    };
+    let folder = list(cx);
+    assert!(folder.1 > 0, "{folder:?}");
+
+    let mut tabs = 0;
+    while stop(cx) != "search" {
+        cx.simulate_keystrokes("tab");
+        tabs += 1;
+        assert!(tabs < 10, "Tab never reaches the search box");
+    }
+    let focused = super::screen::Screen::read(cx)
+        .focused()
+        .map_or_else(String::new, |n| n.label().to_owned());
+    assert!(
+        focused.contains("subfolders"),
+        "the box says where it will search: {focused}"
+    );
+    assert_eq!(
+        list(cx),
+        folder,
+        "the list stays the folder's while the box is empty"
+    );
+
+    cx.simulate_keystrokes("tab");
+    assert_eq!(stop(cx), "list0");
+    assert_eq!(list(cx), folder, "Tab reaches the folder's files");
+
+    cx.simulate_keystrokes("shift-tab");
+    assert_eq!(stop(cx), "search");
+    cx.simulate_input("a");
+    let searching = list(cx).0;
+    assert!(
+        searching.contains("subfolders"),
+        "the first character searches the subfolders: {searching}"
+    );
+}
+
 #[gpui::test]
 fn tab_passes_the_search_panel_and_crosses_the_pane_row(cx: &mut TestAppContext) {
     use crate::explorer::scope::{PanelItem, Scope};
@@ -1717,6 +1784,161 @@ fn the_home_menu_takes_the_keyboard_and_gives_it_back(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_eq!(ws_menu(&ws, cx), None, "Enter closes it");
     assert_eq!(ws.update(cx, |ws, _| ws.tab_views().count()), tabs + 1);
+}
+
+/// Ctrl, Shift or Alt pressed on its own leaves Home's menu open, as the file list's menu does:
+/// a screen reader user presses Ctrl to quiet the speech (#795).
+#[gpui::test]
+fn a_modifier_on_its_own_leaves_the_home_menu_open(cx: &mut TestAppContext) {
+    let (ws, cx) = window(cx);
+    home_on_the_first_card(cx);
+    cx.simulate_keystrokes("shift-f10");
+    tree(cx);
+    cx.simulate_keystrokes("down");
+    for (key, mods) in [
+        ("control", gpui::Modifiers::control()),
+        ("shift", gpui::Modifiers::shift()),
+        ("alt", gpui::Modifiers::alt()),
+    ] {
+        cx.simulate_modifiers_change(mods);
+        cx.simulate_modifiers_change(gpui::Modifiers::none());
+        cx.simulate_keystrokes(key);
+        cx.run_until_parked();
+        assert!(ws_menu(&ws, cx).is_some(), "{key} closed the menu");
+    }
+    assert_eq!(ws.update(cx, |ws, _| ws.menu_highlighted()), Some(0));
+    cx.simulate_keystrokes("escape");
+    assert_eq!(ws_menu(&ws, cx), None, "Esc still closes it");
+}
+
+/// Rename in a favorite's menu on Home, and F2 on its card, open the rename box with the sidebar
+/// collapsed too: the full sidebar opens over the content for it and goes again once the name is
+/// in (#795).
+#[gpui::test]
+fn a_favorite_on_home_is_renamed_with_the_sidebar_collapsed(cx: &mut TestAppContext) {
+    let (ws, cx) = window(cx);
+    home_on_the_first_card(cx);
+    cx.simulate_keystrokes("ctrl-b");
+    let rename = t!("menu.rename").into_owned();
+    cx.simulate_keystrokes("shift-f10");
+    let labels = ws_menu(&ws, cx).expect("the card's menu is open");
+    let row = labels
+        .iter()
+        .position(|l| *l == rename)
+        .expect("Rename is in the menu");
+    cx.simulate_keystrokes("home");
+    for _ in 0..row {
+        cx.simulate_keystrokes("down");
+    }
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    assert_eq!(
+        focused(&tree(cx)),
+        ("TextInput".to_owned(), rename.clone()),
+        "the rename box has the keys"
+    );
+    cx.simulate_input("work");
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    let name = cx.update(|_, cx| {
+        crate::settings::SettingsStore::global(cx)
+            .read(cx)
+            .settings
+            .favorite_name(Path::new(r"C:\w"))
+            .map(str::to_owned)
+    });
+    assert_eq!(name.as_deref(), Some("work"));
+    let t = tree(cx);
+    assert!(
+        !nodes(&t).any(|n| role(n) == "TextInput" && label(n) == rename),
+        "the box went"
+    );
+    assert_ne!(role(gpui_focused(&t)), "", "the keyboard is somewhere");
+
+    // F2 on the card: the same box.
+    cx.simulate_keystrokes("home f2");
+    cx.run_until_parked();
+    assert_eq!(focused(&tree(cx)), ("TextInput".to_owned(), rename));
+    cx.simulate_keystrokes("escape");
+}
+
+/// Every menu the keyboard opens stays open, on the same row, when Ctrl, Shift or Alt is pressed
+/// and let go on its own (a screen reader user quiets the speech with Ctrl), and Esc still
+/// closes it: the file list's, a tab's, a sidebar row's and a text box's (#795).
+#[gpui::test]
+fn every_menu_stays_open_when_a_modifier_is_tapped(cx: &mut TestAppContext) {
+    let (_ws, cx) = window(cx);
+    let in_menu = |cx: &mut VisualTestContext| {
+        let at = focused(&tree(cx));
+        assert!(
+            matches!(at.0.as_str(), "Menu" | "MenuItem"),
+            "a menu has the keys: {at:?}"
+        );
+        at
+    };
+    let taps = |cx: &mut VisualTestContext, which: &str| {
+        cx.simulate_keystrokes("down");
+        let row = in_menu(cx);
+        for (key, mods) in [
+            ("control", gpui::Modifiers::control()),
+            ("shift", gpui::Modifiers::shift()),
+            ("alt", gpui::Modifiers::alt()),
+        ] {
+            cx.simulate_modifiers_change(mods);
+            cx.simulate_modifiers_change(gpui::Modifiers::none());
+            cx.simulate_keystrokes(key);
+            cx.run_until_parked();
+            assert_eq!(focused(&tree(cx)), row, "{which}: {key} on its own");
+        }
+        cx.simulate_keystrokes("escape");
+        let after = focused(&tree(cx));
+        assert!(
+            !matches!(after.0.as_str(), "Menu" | "MenuItem"),
+            "{which}: Esc closes it, {after:?}"
+        );
+    };
+
+    // The file list's.
+    cx.simulate_keystrokes("down shift-f10");
+    in_menu(cx);
+    taps(cx, "file list");
+
+    // A tab's.
+    super::side_menus::open_tab_menu(cx, 0);
+    in_menu(cx);
+    taps(cx, "tab");
+
+    // A sidebar row's.
+    let stop = |cx: &mut VisualTestContext| {
+        tree(cx);
+        super::sidebar_keys::keyboard_stop(cx)
+    };
+    while stop(cx) != "sidebar" {
+        cx.simulate_keystrokes("tab");
+    }
+    cx.simulate_keystrokes("shift-f10");
+    in_menu(cx);
+    taps(cx, "sidebar row");
+
+    // A text box's (the path bar).
+    cx.simulate_keystrokes("ctrl-l shift-f10");
+    in_menu(cx);
+    taps(cx, "path bar");
+}
+
+/// Ctrl+B with the keyboard in the sidebar: the keyboard goes to the folder, not nowhere (#795).
+#[gpui::test]
+fn collapsing_the_sidebar_gives_the_keyboard_to_the_folder(cx: &mut TestAppContext) {
+    let (_ws, cx) = window(cx);
+    let stop = |cx: &mut VisualTestContext| {
+        tree(cx);
+        super::sidebar_keys::keyboard_stop(cx)
+    };
+    assert_eq!(stop(cx), "list0");
+    cx.simulate_keystrokes("tab");
+    assert_eq!(stop(cx), "sidebar");
+    cx.simulate_keystrokes("ctrl-b");
+    assert_eq!(stop(cx), "list0");
 }
 
 /// Shift with the menu key opens the card's menu, as Shift+F10 does (#795).

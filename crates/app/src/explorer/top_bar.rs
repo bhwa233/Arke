@@ -122,7 +122,8 @@ impl Explorer {
             return SearchBox::Typing;
         }
         SearchBox::Idle {
-            text: !self.query.is_empty() || (self.search.mode && !self.in_tag_view()),
+            text: !self.query.is_empty()
+                || ((self.search.mode || self.search.waiting.is_some()) && !self.in_tag_view()),
         }
     }
 
