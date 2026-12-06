@@ -7596,6 +7596,46 @@ groups.move_down:
   es: Mover abajo
   pt-BR: Mover abaixo
   ja: 下に移動
+groups.open_left:
+  en: Open in left pane
+  zh-TW: 在左側窗格開啟
+  zh-CN: 在左侧窗格打开
+  de: Im linken Bereich öffnen
+  es: Abrir en el panel izquierdo
+  pt-BR: Abrir no painel esquerdo
+  ja: 左のペインで開く
+groups.open_right:
+  en: Open in right pane
+  zh-TW: 在右側窗格開啟
+  zh-CN: 在右侧窗格打开
+  de: Im rechten Bereich öffnen
+  es: Abrir en el panel derecho
+  pt-BR: Abrir no painel direito
+  ja: 右のペインで開く
+groups.open_up:
+  en: Open in upper pane
+  zh-TW: 在上方窗格開啟
+  zh-CN: 在上方窗格打开
+  de: Im oberen Bereich öffnen
+  es: Abrir en el panel superior
+  pt-BR: Abrir no painel superior
+  ja: 上のペインで開く
+groups.open_down:
+  en: Open in lower pane
+  zh-TW: 在下方窗格開啟
+  zh-CN: 在下方窗格打开
+  de: Im unteren Bereich öffnen
+  es: Abrir en el panel inferior
+  pt-BR: Abrir no painel inferior
+  ja: 下のペインで開く
+groups.move_pane_window:
+  en: Move pane to new window
+  zh-TW: 將窗格移到新視窗
+  zh-CN: 将窗格移到新窗口
+  de: Bereich in neues Fenster verschieben
+  es: Mover el panel a una ventana nueva
+  pt-BR: Mover painel para nova janela
+  ja: ペインを新しいウィンドウに移動
 groups.split_move:
   en: Split and move
   zh-TW: 分割與移動
@@ -8714,13 +8754,13 @@ workspaces.title:
   pt-BR: Espaços de trabalho
   ja: ワークスペース
 workspaces.intro:
-  en: Save these tabs to come back to them later. Opening a workspace replaces the open tabs; pinned tabs stay.
-  zh-TW: 儲存目前的分頁，之後隨時回來。開啟工作區會取代目前的分頁，釘選的分頁會保留。
-  zh-CN: 保存当前的标签页，之后随时回来。打开工作区会替换当前的标签页，固定的标签页会保留。
-  de: Speichern Sie diese Registerkarten, um später zu ihnen zurückzukehren. Beim Öffnen eines Arbeitsbereichs werden die geöffneten Registerkarten ersetzt; angeheftete bleiben.
-  es: Guarde estas pestañas para volver a ellas más tarde. Abrir un espacio de trabajo reemplaza las pestañas abiertas; las ancladas se conservan.
-  pt-BR: Salve estas guias para voltar a elas depois. Abrir um espaço de trabalho substitui as guias abertas; as fixadas permanecem.
-  ja: 現在のタブを保存して、後で戻れるようにします。ワークスペースを開くと、開いているタブが置き換わります。ピン留めしたタブは残ります。
+  en: Save these tabs and split layout to come back to them later. Opening a workspace opens it in a new window.
+  zh-TW: 儲存目前的分頁與分割版面，之後隨時回來。開啟工作區會在新視窗中開啟。
+  zh-CN: 保存当前的标签页和分屏布局，之后随时回来。打开工作区会在新窗口中打开。
+  de: Speichern Sie diese Registerkarten und das geteilte Layout, um später zu ihnen zurückzukehren. Beim Öffnen eines Arbeitsbereichs wird ein neues Fenster geöffnet.
+  es: Guarde estas pestañas y la distribución dividida para volver a ellas más tarde. Abrir un espacio de trabajo lo abre en una ventana nueva.
+  pt-BR: Salve estas guias e o layout dividido para voltar a elas depois. Abrir um espaço de trabalho o abre em uma nova janela.
+  ja: 現在のタブと分割レイアウトを保存して、後で戻れるようにします。ワークスペースを開くと、新しいウィンドウで開きます。
 workspaces.name_hint:
   en: Name
   zh-TW: 名稱
@@ -8745,6 +8785,14 @@ workspaces.save:
   es: Guardar
   pt-BR: Salvar
   ja: 保存
+workspaces.new:
+  en: New workspace…
+  zh-TW: 新增工作區…
+  zh-CN: 新建工作区…
+  de: Neuer Arbeitsbereich…
+  es: Nuevo espacio de trabajo…
+  pt-BR: Novo espaço de trabalho…
+  ja: 新しいワークスペース…
 workspaces.replace:
   en: Replace
   zh-TW: 取代

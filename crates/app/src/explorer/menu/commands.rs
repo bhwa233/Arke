@@ -93,6 +93,27 @@ impl Explorer {
                     cx.emit(ExplorerEvent::OpenBeside(path.clone()));
                 }
             }
+            C::SplitPane(direction) => cx.emit(ExplorerEvent::SplitPane(direction)),
+            C::MovePane(direction) => cx.emit(ExplorerEvent::MovePane(direction)),
+            C::MovePaneToNewWindow => cx.emit(ExplorerEvent::MovePaneToNewWindow),
+            C::OpenFolderSplit(direction) => {
+                if let [(path, true)] = &targets[..] {
+                    cx.emit(ExplorerEvent::OpenFolderInDirection {
+                        path: path.clone(),
+                        direction,
+                        split: true,
+                    });
+                }
+            }
+            C::OpenFolderInPane(direction) => {
+                if let [(path, true)] = &targets[..] {
+                    cx.emit(ExplorerEvent::OpenFolderInDirection {
+                        path: path.clone(),
+                        direction,
+                        split: false,
+                    });
+                }
+            }
             C::ExtractToFolder | C::ExtractHere => {
                 // Several selected: each in turn, in the order of the selection (#407).
                 for (path, dir) in &targets {

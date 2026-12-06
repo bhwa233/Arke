@@ -414,6 +414,114 @@ impl Explorer {
         }
     }
 
+    /// Background menu "Split and move" submenu: 4-direction split, 4-direction pane swap/move,
+    /// and moving the pane/group into a new window.
+    fn pane_split_move_submenu(&self) -> MenuEntry {
+        use crate::workspace::groups::DIRECTIONS;
+        use MenuCommand as C;
+        let mut children: Vec<MenuEntry> = DIRECTIONS
+            .into_iter()
+            .map(|dir| {
+                item_if(
+                    self.pane.can_split[dir.index()],
+                    dir.split_label(),
+                    None,
+                    C::SplitPane(dir),
+                )
+            })
+            .collect();
+        children.push(MenuEntry::Separator);
+        children.extend(DIRECTIONS.into_iter().map(|dir| {
+            item_if(
+                self.pane.can_move[dir.index()],
+                dir.move_label(),
+                None,
+                C::MovePane(dir),
+            )
+        }));
+        children.push(MenuEntry::Separator);
+        children.push(item_if(
+            self.pane.can_move_to_window,
+            t!("groups.move_pane_window"),
+            None,
+            C::MovePaneToNewWindow,
+        ));
+        decorate(&mut children);
+        let label = t!("groups.split_move");
+        let access = own_access("split_move", &label, None);
+        MenuEntry::Submenu {
+            label: label.into(),
+            access,
+            enabled: true,
+            icon: None,
+            glyph: Some(Icon::Split),
+            children,
+            shell: false,
+            lazy: None,
+            key: None,
+            pin: None,
+        }
+    }
+
+    /// Folder item "Split and move" submenu: 4-direction split open, 4-direction open in an
+    /// existing adjacent pane, plus peer/group file transfer when multiple panes are open.
+    fn folder_split_move_submenu(&self) -> MenuEntry {
+        use crate::workspace::groups::DIRECTIONS;
+        use MenuCommand as C;
+        let mut children: Vec<MenuEntry> = DIRECTIONS
+            .into_iter()
+            .map(|dir| {
+                item_if(
+                    self.pane.can_split[dir.index()],
+                    dir.split_label(),
+                    None,
+                    C::OpenFolderSplit(dir),
+                )
+            })
+            .collect();
+        children.push(MenuEntry::Separator);
+        children.extend(DIRECTIONS.into_iter().map(|dir| {
+            item_if(
+                self.pane.has_neighbor[dir.index()],
+                dir.open_in_pane_label(),
+                None,
+                C::OpenFolderInPane(dir),
+            )
+        }));
+        if self.pane.peer.is_some() {
+            children.push(MenuEntry::Separator);
+            children.push(item(
+                t!("menu.copy_to_other_pane"),
+                Some("Alt+C"),
+                C::CopyToPeer,
+            ));
+            children.push(item(
+                t!("menu.move_to_other_pane"),
+                Some("Alt+M"),
+                C::MoveToPeer,
+            ));
+        } else if self.pane.group_count > 2 {
+            children.push(MenuEntry::Separator);
+            children.push(item(t!("groups.copy_to"), Some("Alt+C"), C::CopyToPeer));
+            children.push(item(t!("groups.move_to"), Some("Alt+M"), C::MoveToPeer));
+        }
+        decorate(&mut children);
+        let label = t!("groups.split_move");
+        let access = own_access("split_move", &label, None);
+        MenuEntry::Submenu {
+            label: label.into(),
+            access,
+            enabled: true,
+            icon: None,
+            glyph: Some(Icon::Split),
+            children,
+            shell: false,
+            lazy: None,
+            key: None,
+            pin: None,
+        }
+    }
+
     /// Background menu "Sort by": the Sort button's choices (#179), so Icons and Columns, which
     /// have no headers, can be sorted from here too.
     fn sort_submenu(&self) -> MenuEntry {
@@ -513,8 +621,16 @@ impl Explorer {
             if !self.search.mode {
                 entries.push(self.sort_submenu());
             }
+            entries.push(item(
+                lab("refresh", t!("menu.refresh")),
+                Some("F5"),
+                C::Refresh,
+            ));
+            if self.pane.group_count > 1 || !self.pane.split {
+                entries.push(MenuEntry::Separator);
+                entries.push(self.pane_split_move_submenu());
+            }
             entries.extend([
-                item(lab("refresh", t!("menu.refresh")), Some("F5"), C::Refresh),
                 MenuEntry::Separator,
                 item(lab("copy_path", t!("menu.copy_path")), None, C::CopyPath),
                 item(
@@ -556,22 +672,18 @@ impl Explorer {
         // only listed, so nothing can be made in `\\server` itself.
         let new_in = single && *is_dir && arke_core::net::bare_server(path).is_none();
         let mut entries = vec![item(lab("open", t!("menu.open")), Some("Enter"), C::Open)];
+        let folder_split_menu =
+            single && *is_dir && (self.pane.group_count > 1 || !self.pane.split);
         if single && *is_dir {
             entries.push(item(
                 lab("open_tab", t!("menu.open_in_new_tab")),
                 Some("Ctrl+Enter"),
                 C::OpenInNewTab,
             ));
-            if self.pane.group_count > 1 || !self.pane.split || !self.keeps_folder() {
-                entries.push(item(
-                    if self.pane.split && self.pane.group_count == 1 {
-                        t!("menu.open_in_other_pane")
-                    } else {
-                        t!("menu.open_in_split")
-                    },
-                    None,
-                    C::OpenBeside,
-                ));
+            if folder_split_menu {
+                entries.push(self.folder_split_move_submenu());
+            } else if !self.keeps_folder() {
+                entries.push(item(t!("menu.open_in_other_pane"), None, C::OpenBeside));
             }
             entries.push(MenuEntry::Separator);
             if new_in {
@@ -680,23 +792,26 @@ impl Explorer {
                 C::MoveToNewFolder,
             ));
         }
-        // Split view: Alt+C / Alt+M are hard to find from the keyboard alone.
-        if self.pane.peer.is_some() {
-            entries.push(MenuEntry::Separator);
-            entries.push(item(
-                t!("menu.copy_to_other_pane"),
-                Some("Alt+C"),
-                C::CopyToPeer,
-            ));
-            entries.push(item(
-                t!("menu.move_to_other_pane"),
-                Some("Alt+M"),
-                C::MoveToPeer,
-            ));
-        } else if self.pane.group_count > 2 {
-            entries.push(MenuEntry::Separator);
-            entries.push(item(t!("groups.copy_to"), Some("Alt+C"), C::CopyToPeer));
-            entries.push(item(t!("groups.move_to"), Some("Alt+M"), C::MoveToPeer));
+        // Split view: Alt+C / Alt+M are hard to find from the keyboard alone. For a single folder,
+        // these live inside the "Split and move" submenu.
+        if !folder_split_menu {
+            if self.pane.peer.is_some() {
+                entries.push(MenuEntry::Separator);
+                entries.push(item(
+                    t!("menu.copy_to_other_pane"),
+                    Some("Alt+C"),
+                    C::CopyToPeer,
+                ));
+                entries.push(item(
+                    t!("menu.move_to_other_pane"),
+                    Some("Alt+M"),
+                    C::MoveToPeer,
+                ));
+            } else if self.pane.group_count > 2 {
+                entries.push(MenuEntry::Separator);
+                entries.push(item(t!("groups.copy_to"), Some("Alt+C"), C::CopyToPeer));
+                entries.push(item(t!("groups.move_to"), Some("Alt+M"), C::MoveToPeer));
+            }
         }
         entries.push(MenuEntry::Separator);
         if single && *is_dir {

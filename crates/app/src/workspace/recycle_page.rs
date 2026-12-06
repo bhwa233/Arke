@@ -172,7 +172,9 @@ impl Workspace {
             .flex()
             .items_center()
             .gap(theme::s_2())
+            .pl(theme::s_8())
             .pr(theme::s_8())
+            .child(self.title_workspaces_control(cx))
             .child(
                 div()
                     .flex()

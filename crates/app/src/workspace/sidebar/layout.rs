@@ -328,8 +328,6 @@ impl Sidebar {
                 // Dragging an unpinned tab: the heading turns into the pin zone.
                 Some(zone) => d.child(zone.flex_1().min_w_0()),
                 None => d
-                    // The saved workspace this window shows, muted after the heading (#269). The
-                    // line above is the split between the places and the tabs, so no rule here.
                     .child(
                         div()
                             .flex_1()
@@ -340,16 +338,9 @@ impl Sidebar {
                                 "tabs-header",
                                 Icon::TabsSide,
                                 t!("sidebar.tabs"),
-                            ))
-                            .children(
-                                super::super::saved::workspace_label_of(
-                                    self.props.workspace_name.clone(),
-                                )
-                                .map(|label| label.pr(theme::s_8())),
-                            ),
+                            )),
                     )
                     .child(self.new_tab_button())
-                    .child(Workspace::workspaces_button(self.workspace.clone()))
                     .child(tab_layout_button(false)),
             });
         let sidebar = sidebar.child(header);

@@ -923,15 +923,33 @@ impl SettingsPanel {
         Workspace::horizontal_tabs(cx).then(|| div().h(theme::h_bar()).flex_none())
     }
 
-    /// Settings top bar: title, the search box between drag areas, caption buttons.
-    fn render_top_bar(&self, search_box: AnyElement, window: &Window) -> impl IntoElement + use<> {
+    /// Settings top bar: Workspaces dropdown, title, the search box between drag areas, caption
+    /// buttons.
+    fn render_top_bar(
+        &self,
+        search_box: AnyElement,
+        window: &Window,
+        cx: &App,
+    ) -> impl IntoElement + use<> {
+        let (workspace_name, dropdown_open, button_bounds) = self
+            .workspace
+            .read_with(cx, super::Workspace::title_workspaces_control_state)
+            .unwrap_or_else(|_| (None, false, std::rc::Rc::default()));
+        let workspaces = super::saved::title_workspaces_control_of(
+            self.workspace.clone(),
+            workspace_name,
+            dropdown_open,
+            button_bounds,
+        );
         div()
             .h(theme::h_bar())
             .flex_none()
             .flex()
             .items_center()
             .gap(theme::s_2())
+            .pl(theme::s_8())
             .pr(theme::s_8())
+            .child(workspaces)
             .child(
                 div()
                     .flex()
@@ -1130,7 +1148,7 @@ impl Render for SettingsPanel {
         self.sync_dropdown_popup(window, cx);
         let s = SettingsStore::global(cx).read(cx).settings.clone();
         let search_box = search::search_box(&self.search, window, cx);
-        let top_bar = self.render_top_bar(search_box, window);
+        let top_bar = self.render_top_bar(search_box, window, cx);
         let strip_room = Self::strip_room(cx);
         #[cfg(windows)]
         let uninstall_dialog = self.render_uninstall_dialog(cx);

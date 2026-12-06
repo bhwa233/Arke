@@ -418,6 +418,13 @@ fn shown_workspace(cx: &mut VisualTestContext) -> Option<String> {
         .map(str::to_owned)
 }
 
+fn workspace_windows(cx: &VisualTestContext) -> Vec<gpui::WindowHandle<Workspace>> {
+    cx.windows()
+        .into_iter()
+        .filter_map(|w| w.downcast::<Workspace>())
+        .collect()
+}
+
 #[gpui::test]
 fn saved_workspaces_save_open_and_show_in_ctrl_t(cx: &mut TestAppContext) {
     let fs = FakeFs::new();
@@ -455,37 +462,44 @@ fn saved_workspaces_save_open_and_show_in_ctrl_t(cx: &mut TestAppContext) {
     assert!(saved.tabs[0].pinned);
     assert_eq!(saved.tabs[1].panes, [p(r"C:\t\one"), p(r"C:\t\two")]);
 
-    // Somewhere else entirely, then open it again: the pinned tab isn't doubled.
+    // Change the original window, then open the saved workspace in a new window.
     ws.update_in(cx, |ws, window, cx| {
         ws.open_tab(p(r"C:\x"), 2, true, window, cx);
         ws.close_tab(1, window, cx);
     });
     cx.run_until_parked();
-    ws.update_in(cx, |ws, window, cx| {
-        ws.open_saved_workspace("Work", window, cx);
-    });
+    ws.update(cx, |ws, cx| ws.open_saved_workspace("Work", cx));
     cx.run_until_parked();
+    let windows = workspace_windows(cx);
+    assert_eq!(windows.len(), 2, "opening a workspace creates a new window");
     ws.update(cx, |ws, cx| {
-        assert_eq!(
-            all_pane_paths(ws, cx),
-            [vec![p(r"C:\t")], vec![p(r"C:\t\one")], vec![p(r"C:\t\two")]]
-        );
-        assert_eq!(pinned_tabs(ws, cx), [true, false, false]);
-        assert_eq!(ws.session_snapshot(cx).groups.unwrap().groups.len(), 2);
-        assert_eq!(ws.active, 2, "the right pane was active when saved");
+        assert_eq!(all_pane_paths(ws, cx), [vec![p(r"C:\t")], vec![p(r"C:\x")]]);
+        assert_eq!(pinned_tabs(ws, cx), [true, false]);
+        assert!(ws.session_snapshot(cx).groups.is_none());
     });
-    // The replaced tab comes back with Ctrl+Shift+T.
-    cx.simulate_keystrokes("ctrl-shift-t");
-    cx.run_until_parked();
-    ws.update(cx, |ws, cx| {
-        assert!(all_pane_paths(ws, cx).contains(&vec![p(r"C:\x")]));
-    });
+    windows[1]
+        .update(cx, |restored, _, cx| {
+            assert_eq!(
+                all_pane_paths(restored, cx),
+                [vec![p(r"C:\t")], vec![p(r"C:\t\one")], vec![p(r"C:\t\two")]]
+            );
+            assert_eq!(pinned_tabs(restored, cx), [true, false, false]);
+            let snap = restored.session_snapshot(cx);
+            assert_eq!(snap.groups.unwrap().groups.len(), 2);
+            assert_eq!(
+                snap.workspace.as_ref().map(|w| w.name.as_str()),
+                Some("Work")
+            );
+            assert_eq!(restored.active, 2, "the right pane was active when saved");
+        })
+        .unwrap();
 
-    // Ctrl+T lists it by name.
+    // Ctrl+T lists it by name and selecting it opens another independent window.
     cx.simulate_keystrokes("ctrl-t");
     cx.run_until_parked();
-    let palette = ws.update(cx, |ws, _| ws.palette.open.as_ref().map(|(p, _)| p.clone()));
-    let palette = palette.expect("palette open");
+    let palette = ws
+        .update(cx, |ws, _| ws.palette.open.as_ref().map(|(p, _)| p.clone()))
+        .expect("palette open");
     cx.simulate_input("Work");
     cx.run_until_parked();
     let labels = palette.update(cx, |p, _| p.row_labels());
@@ -494,11 +508,17 @@ fn saved_workspaces_save_open_and_show_in_ctrl_t(cx: &mut TestAppContext) {
         Some("Work"),
         "{labels:?}"
     );
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    assert_eq!(workspace_windows(cx).len(), 3, "Ctrl+T opens a new window");
+    ws.update(cx, |ws, cx| {
+        assert_eq!(all_pane_paths(ws, cx), [vec![p(r"C:\t")], vec![p(r"C:\x")]]);
+    });
 }
 
 /// The saved workspace a window shows is named beside the tabs (#269): once the tabs are saved
-/// as one or one is opened, following a rename, and gone once its tabs are closed or it is
-/// deleted.
+/// as one or one is opened in a new window, following a rename across windows, and gone once its
+/// tabs are closed or it is deleted.
 #[gpui::test]
 fn the_tabs_show_the_workspace_name(cx: &mut TestAppContext) {
     let fs = FakeFs::new();
@@ -536,18 +556,55 @@ fn the_tabs_show_the_workspace_name(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_eq!(shown(cx), None, "its tabs are closed");
 
-    // Opened again, then deleted.
-    ws.update_in(cx, |ws, window, cx| {
-        ws.open_saved_workspace("Office", window, cx);
+    // Opened again in a new window: the new window shows Office while this window stays unnamed.
+    ws.update(cx, |ws, cx| {
+        ws.open_saved_workspace("Office", cx);
     });
     cx.run_until_parked();
-    assert_eq!(shown(cx).as_deref(), Some("Office"), "opened");
+    assert_eq!(shown(cx), None, "original window stays unnamed");
+    let opened = workspace_windows(cx)[1];
+    opened
+        .update(cx, |ws, _, cx| {
+            assert_eq!(
+                ws.session_snapshot(cx)
+                    .workspace
+                    .as_ref()
+                    .map(|w| w.name.as_str()),
+                Some("Office")
+            );
+        })
+        .unwrap();
+
+    // Renaming in the original window updates the other window's shown workspace name too.
+    cx.dispatch_action(OpenWorkspaces);
+    cx.run_until_parked();
+    click_row_button(cx, "ws-rename-0");
+    save_workspace_as(cx, "Studio");
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    opened
+        .update(cx, |ws, _, cx| {
+            assert_eq!(
+                ws.session_snapshot(cx)
+                    .workspace
+                    .as_ref()
+                    .map(|w| w.name.as_str()),
+                Some("Studio"),
+                "rename syncs to the other window"
+            );
+        })
+        .unwrap();
+
+    // Deleted: the other window no longer shows it.
     cx.update(|_, cx| {
-        WorkspaceStore::global(cx).update(cx, |s, cx| s.update(|w| w.take("office"), cx));
+        WorkspaceStore::global(cx).update(cx, |s, cx| s.update(|w| w.take("studio"), cx));
     });
     cx.run_until_parked();
-    assert_eq!(shown(cx), None, "deleted");
-    assert!(cx.debug_bounds("tabs-workspace").is_none());
+    opened
+        .update(cx, |ws, _, cx| {
+            assert_eq!(ws.shown_workspace_name(cx), None, "deleted");
+        })
+        .unwrap();
 }
 
 /// Deleting a saved workspace in the panel can be undone: the panel closes, so the toast that
@@ -3448,15 +3505,34 @@ fn a_folder_already_open_flashes_its_tab(cx: &mut TestAppContext) {
     assert_ne!(ws.update(cx, |ws, _| ws.tab_flash_for_test(1)), flash);
 }
 
-/// A saved workspace's pinned tab in another spelling of an open pinned tab's folder isn't
-/// opened a second time.
+/// Opening a saved workspace restores its exact tabs, pins and duplicate paths in a new window,
+/// even in single window mode, leaving the original window's pinned tabs untouched.
 #[gpui::test]
-fn saved_workspaces_match_pinned_tabs_in_any_spelling(cx: &mut TestAppContext) {
+fn saved_workspaces_strictly_restore_pins_and_duplicates_in_new_window(cx: &mut TestAppContext) {
     use crate::settings::SessionTab;
-    let (ws, cx) = setup_workspace(cx, folders(&[r"C:\Work", r"C:\x"]), r"C:\Work");
+    let (ws, cx) = setup_workspace(
+        cx,
+        folders(&[r"C:\Work", r"C:\ExtraPin", r"C:\Dup", r"C:\x"]),
+        r"C:\Work",
+    );
     let first = ws.update(cx, |ws, _| ws.active_view().clone());
     wait_until(cx, &first, "work", loaded(r"C:\Work"));
-    ws.update(cx, |ws, cx| ws.toggle_pin(0, cx));
+    open_tabs(&ws, cx, &[r"C:\ExtraPin"]);
+    ws.update(cx, |ws, cx| {
+        ws.toggle_pin(0, cx);
+        ws.toggle_pin(1, cx);
+    });
+    cx.update(|_, cx| {
+        crate::settings::SettingsStore::global(cx).update(cx, |s, cx| {
+            s.update(
+                |st| {
+                    st.single_window = true;
+                    st.one_tab_per_folder = true;
+                },
+                cx,
+            );
+        });
+    });
     let tab = |path: &str, pinned: bool| SessionTab {
         panes: vec![p(path)],
         active_pane: 0,
@@ -3467,23 +3543,334 @@ fn saved_workspaces_match_pinned_tabs_in_any_spelling(cx: &mut TestAppContext) {
         page: None,
         other: serde_json::Map::new(),
     };
-    let tabs = vec![tab(r"c:\work\", true), tab(r"C:\x", false)];
+    let tabs = vec![
+        tab(r"C:\Work", true),
+        tab(r"C:\Dup", false),
+        tab(r"C:\Dup", false),
+        tab(r"C:\x", false),
+    ];
     cx.update(|_, cx| {
         WorkspaceStore::global(cx).update(cx, |s, cx| {
-            s.update(|w| w.save("Spelled", tabs, 1), cx).expect("saved");
+            s.update(|w| w.save("Strict", tabs, 2), cx).expect("saved");
         });
     });
-    ws.update_in(cx, |ws, window, cx| {
-        ws.open_saved_workspace("Spelled", window, cx);
+    ws.update(cx, |ws, cx| {
+        ws.open_saved_workspace("Strict", cx);
     });
     cx.run_until_parked();
+    let windows = workspace_windows(cx);
+    assert_eq!(
+        windows.len(),
+        2,
+        "opens a new window even in single window mode"
+    );
     ws.update(cx, |ws, cx| {
         assert_eq!(
             all_pane_paths(ws, cx),
-            [vec![p(r"C:\Work")], vec![p(r"C:\x")]]
+            [vec![p(r"C:\Work")], vec![p(r"C:\ExtraPin")]],
+            "original window keeps its extra pinned tab"
         );
-        assert_eq!(pinned_tabs(ws, cx), [true, false]);
+        assert_eq!(pinned_tabs(ws, cx), [true, true]);
     });
+    windows[1]
+        .update(cx, |restored, _, cx| {
+            assert_eq!(
+                all_pane_paths(restored, cx),
+                [
+                    vec![p(r"C:\Work")],
+                    vec![p(r"C:\Dup")],
+                    vec![p(r"C:\Dup")],
+                    vec![p(r"C:\x")],
+                ],
+                "duplicate folders and pin state match the saved record strictly"
+            );
+            assert_eq!(pinned_tabs(restored, cx), [true, false, false, false]);
+            assert_eq!(restored.active, 2);
+        })
+        .unwrap();
+}
+
+fn set_tab_layout(cx: &mut VisualTestContext, layout: crate::settings::TabLayout) {
+    cx.update(|_, cx| {
+        crate::settings::SettingsStore::global(cx).update(cx, |s, cx| {
+            s.update(|st| st.tab_layout = layout, cx);
+        });
+    });
+    cx.run_until_parked();
+}
+
+fn drag_divider(cx: &mut VisualTestContext, selector: &'static str, dx: f32) {
+    let start = cx
+        .debug_bounds(selector)
+        .unwrap_or_else(|| panic!("{selector} should be drawn"))
+        .center();
+    let end = start + gpui::point(gpui::px(dx), gpui::px(0.));
+    cx.simulate_mouse_down(start, gpui::MouseButton::Left, gpui::Modifiers::none());
+    cx.run_until_parked();
+    cx.simulate_mouse_move(end, Some(gpui::MouseButton::Left), gpui::Modifiers::none());
+    cx.simulate_mouse_up(end, gpui::MouseButton::Left, gpui::Modifiers::none());
+    cx.run_until_parked();
+}
+
+fn build_four_pane_layout(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> Entity<Explorer> {
+    open_tabs(ws, cx, &[r"C:\Arke"]);
+    let arke_view = ws.update(cx, |ws, _| ws.active_view().clone());
+    arke_view.update(cx, |_, cx| {
+        cx.emit(ExplorerEvent::OpenBeside(p(r"C:\RightTop")));
+    });
+    let right_top = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &right_top, "right top", loaded(r"C:\RightTop"));
+    arke_view.update(cx, |_, cx| {
+        cx.emit(ExplorerEvent::SplitGroup { down: true });
+    });
+    let left_bottom = ws.update(cx, |ws, _| ws.active_view().clone());
+    left_bottom.update(cx, |e, cx| {
+        e.navigate(p(r"C:\LeftBottom"), NavKind::New, cx);
+    });
+    wait_until(cx, &left_bottom, "left bottom", loaded(r"C:\LeftBottom"));
+    right_top.update(cx, |_, cx| {
+        cx.emit(ExplorerEvent::SplitGroup { down: true });
+    });
+    let right_bottom = ws.update(cx, |ws, _| ws.active_view().clone());
+    right_bottom.update(cx, |e, cx| {
+        e.navigate(p(r"C:\RightBottom"), NavKind::New, cx);
+    });
+    wait_until(cx, &right_bottom, "right bottom", loaded(r"C:\RightBottom"));
+    cx.run_until_parked();
+    right_bottom
+}
+
+/// Horizontal multi-pane shows the Workspaces button and label once in the title row (vertical
+/// multi-pane keeps it in the sidebar only), counts split panes in the panel row, and restores a
+/// four-pane layout strictly into a new window while leaving the original window's edits alone.
+#[gpui::test]
+fn multi_pane_workspace_entry_and_four_pane_new_window_restore(cx: &mut TestAppContext) {
+    let fs = folders(&[
+        r"C:\Downloads",
+        r"C:\Arke",
+        r"C:\RightTop",
+        r"C:\LeftBottom",
+        r"C:\RightBottom",
+        r"C:\Changed",
+    ]);
+    let (ws, cx) = setup_workspace(cx, fs, r"C:\Downloads");
+    cx.simulate_resize(gpui::size(gpui::px(1500.), gpui::px(900.)));
+    let top_left = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &top_left, "downloads", loaded(r"C:\Downloads"));
+
+    let right_bottom = build_four_pane_layout(&ws, cx);
+    drag_divider(cx, "group-divider-1", -120.);
+    ws.update_in(cx, |ws, window, cx| ws.activate(1, window, cx));
+    cx.run_until_parked();
+
+    // Vertical multi-pane: Workspaces button stays at the left of the title row, not the sidebar.
+    set_tab_layout(cx, crate::settings::TabLayout::Vertical);
+    let sidebar_bounds = cx.debug_bounds("sidebar-column").expect("sidebar");
+    let title_bounds = cx.debug_bounds("title-row").expect("title row");
+    let btn_vertical = cx
+        .debug_bounds("open-workspaces")
+        .expect("workspaces button");
+    assert!(title_bounds.contains(&btn_vertical.center()));
+    assert!(btn_vertical.center().x < title_bounds.center().x);
+    assert!(!sidebar_bounds.contains(&btn_vertical.center()));
+
+    // Horizontal multi-pane: clicking the title-row dropdown opens the menu, and "New workspace…"
+    // opens the save panel.
+    set_tab_layout(cx, crate::settings::TabLayout::Horizontal);
+    let title_bounds = cx.debug_bounds("title-row").expect("title row");
+    let btn_horizontal = cx
+        .debug_bounds("open-workspaces")
+        .expect("workspaces dropdown button");
+    assert!(title_bounds.contains(&btn_horizontal.center()));
+    assert!(btn_horizontal.center().x < title_bounds.center().x);
+    cx.simulate_click(btn_horizontal.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("workspaces-dropdown").is_some());
+    let new_item = cx.debug_bounds("ws-menu-new").expect("new workspace row");
+    cx.simulate_click(new_item.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    assert!(workspaces_panel_shown(cx), "new workspace opens panel");
+    let expected_snapshot = ws.update(cx, |ws, cx| ws.session_snapshot(cx));
+    save_workspace_as(cx, "FourPane");
+
+    // The saved workspace name shows in the title-row dropdown button and screen reader tab list.
+    let label_bounds = cx
+        .debug_bounds("tabs-workspace")
+        .expect("workspace name label in title row");
+    assert!(title_bounds.contains(&label_bounds.center()));
+    assert!(label_bounds.center().x < title_bounds.center().x);
+    assert_eq!(shown_workspace(cx).as_deref(), Some("FourPane"));
+
+    // Mutate the original window, then open FourPane directly from the dropdown into a new window.
+    drag_divider(cx, "group-divider-1", 220.);
+    ws.update_in(cx, |ws, window, cx| ws.activate(4, window, cx));
+    right_bottom.update(cx, |e, cx| e.navigate(p(r"C:\Changed"), NavKind::New, cx));
+    wait_until(cx, &right_bottom, "changed", loaded(r"C:\Changed"));
+
+    let btn_center = cx
+        .debug_bounds("open-workspaces")
+        .expect("workspaces dropdown button")
+        .center();
+    cx.simulate_click(btn_center, gpui::Modifiers::none());
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("workspaces-dropdown").is_some());
+    let row_center = cx.debug_bounds("ws-menu-row-0").expect("row 0").center();
+    cx.simulate_click(row_center, gpui::Modifiers::none());
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("workspaces-dropdown").is_none());
+
+    let windows = workspace_windows(cx);
+    assert_eq!(windows.len(), 2, "restored in a new window");
+    ws.update(cx, |ws, cx| {
+        assert_eq!(ws.active, 4);
+        assert_eq!(
+            ws.active_view().read(cx).display_path(),
+            Some(Path::new(r"C:\Changed"))
+        );
+    });
+    windows[1]
+        .update(cx, |restored, _, cx| {
+            let snap = restored.session_snapshot(cx);
+            assert_eq!(snap.tabs, expected_snapshot.tabs);
+            assert_eq!(snap.groups, expected_snapshot.groups);
+            assert_eq!(snap.active, expected_snapshot.active);
+            assert_eq!(
+                snap.workspace.as_ref().map(|w| w.name.as_str()),
+                Some("FourPane")
+            );
+        })
+        .unwrap();
+}
+
+/// An offline/unreachable path stays in its original pane with its target path and failed state,
+/// while other panes still work and re-saving preserves the unreachable path.
+#[gpui::test]
+fn saved_workspace_keeps_offline_path_in_its_pane(cx: &mut TestAppContext) {
+    use crate::settings::SessionTab;
+    use crate::workspace::groups::{Layout, SessionGroup, SessionGroups};
+    let (ws, cx) = setup_workspace(cx, folders(&[r"C:\Local"]), r"C:\Local");
+    let first = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &first, "local", loaded(r"C:\Local"));
+
+    let offline = p(r"\\offline-nas\share");
+    let tab = |path: PathBuf| SessionTab {
+        panes: vec![path],
+        active_pane: 0,
+        ratio: 0.5,
+        pinned: false,
+        synced: false,
+        home: false,
+        page: None,
+        other: serde_json::Map::new(),
+    };
+    let session = crate::settings::Session {
+        tabs: vec![tab(p(r"C:\Local")), tab(offline.clone())],
+        active: 0,
+        groups: Some(SessionGroups {
+            layout: Layout::Split {
+                id: 1,
+                horizontal: true,
+                ratio: 0.5,
+                first: Box::new(Layout::Group(0)),
+                second: Box::new(Layout::Group(1)),
+            },
+            groups: vec![
+                SessionGroup {
+                    id: 0,
+                    tabs: vec![0],
+                    active: 0,
+                },
+                SessionGroup {
+                    id: 1,
+                    tabs: vec![1],
+                    active: 1,
+                },
+            ],
+            synced: false,
+        }),
+        workspace: None,
+        other: serde_json::Map::new(),
+    };
+    cx.update(|_, cx| {
+        WorkspaceStore::global(cx).update(cx, |s, cx| {
+            s.update(|w| w.save_session("WithOffline", session), cx)
+                .expect("saved");
+        });
+    });
+    ws.update(cx, |ws, cx| ws.open_saved_workspace("WithOffline", cx));
+    cx.run_until_parked();
+    let opened = workspace_windows(cx)[1];
+    let (ok_view, offline_view) = opened
+        .update(cx, |ws, _, _| {
+            let views: Vec<_> = ws.tab_views().cloned().collect();
+            (views[0].clone(), views[1].clone())
+        })
+        .unwrap();
+    wait_until(cx, &ok_view, "local pane loads", loaded(r"C:\Local"));
+    wait_until(cx, &offline_view, "offline pane fails", |v| {
+        v.failed.is_some()
+    });
+    opened
+        .update(cx, |ws, _, cx| {
+            assert_eq!(
+                offline_view.read(cx).display_path(),
+                Some(offline.as_path()),
+                "failed pane keeps target path"
+            );
+            let snap = ws.session_snapshot(cx);
+            assert_eq!(snap.groups.as_ref().unwrap().groups.len(), 2);
+            assert_eq!(snap.tabs[1].panes, [offline]);
+        })
+        .unwrap();
+}
+
+/// Legacy dual-pane saved records (without `groups`) migrate into the new window and remain usable.
+#[gpui::test]
+fn legacy_dual_pane_saved_workspace_restores_into_new_window(cx: &mut TestAppContext) {
+    use crate::settings::SessionTab;
+    let (ws, cx) = setup_workspace(cx, folders(&[r"C:\Home", r"C:\L", r"C:\R"]), r"C:\Home");
+    let first = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &first, "home", loaded(r"C:\Home"));
+    let legacy = SessionTab {
+        panes: vec![p(r"C:\L"), p(r"C:\R")],
+        active_pane: 1,
+        ratio: 0.35,
+        pinned: false,
+        synced: true,
+        home: false,
+        page: None,
+        other: serde_json::Map::new(),
+    };
+    cx.update(|_, cx| {
+        WorkspaceStore::global(cx).update(cx, |s, cx| {
+            s.update(|w| w.save("Legacy", vec![legacy], 0), cx)
+                .expect("saved");
+        });
+    });
+    ws.update(cx, |ws, cx| ws.open_saved_workspace("Legacy", cx));
+    cx.run_until_parked();
+    let windows = workspace_windows(cx);
+    assert_eq!(windows.len(), 2);
+    ws.update(cx, |ws, cx| {
+        assert_eq!(all_pane_paths(ws, cx), [vec![p(r"C:\Home")]]);
+    });
+    windows[1]
+        .update(cx, |restored, _, cx| {
+            let snap = restored.session_snapshot(cx);
+            assert_eq!(
+                all_pane_paths(restored, cx),
+                [vec![p(r"C:\L")], vec![p(r"C:\R")]]
+            );
+            let groups = snap.groups.expect("migrated into split groups");
+            assert_eq!(groups.groups.len(), 2);
+            assert!(groups.synced);
+            assert_eq!(restored.active, 1, "right pane was active");
+            assert_eq!(
+                snap.workspace.as_ref().map(|w| w.name.as_str()),
+                Some("Legacy")
+            );
+        })
+        .unwrap();
 }
 
 /// A pinned split tab keeps both folders: a move on either side opens a new tab, and

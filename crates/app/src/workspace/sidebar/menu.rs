@@ -5,13 +5,13 @@ use std::path::Path;
 
 use arke_core::filetype::FileKind;
 use gpui::{
-    AnimationExt, AnyElement, App, ClickEvent, Context, KeyDownEvent, MouseDownEvent, Pixels,
-    Point, SharedString, Window, div, prelude::*, px, svg,
+    AnimationExt, AnyElement, App, Bounds, ClickEvent, Context, KeyDownEvent, MouseDownEvent,
+    Pixels, Point, SharedString, Window, div, prelude::*, px, svg,
 };
 use rust_i18n::t;
 
 use super::tree::place_default_name;
-use super::{SidebarAction, SidebarRow, row};
+use super::{SidebarAction, SidebarRow, SidebarSubmenu, row};
 use crate::a11y::A11yExt as _;
 use crate::assets::Icon;
 use crate::explorer::{
@@ -73,8 +73,14 @@ const fn menu_glyph(action: &SidebarAction) -> Option<Icon> {
         | A::CloseGroup(_) => Icon::Close,
         A::DuplicateTab(_) => Icon::TabNew,
         A::ReopenClosedTab => Icon::Restore,
-        A::OpenBeside(_) | A::SplitTab(..) | A::SplitAndMove(_) | A::Unsplit(_) => Icon::Split,
-        A::MoveTab(..) => Icon::ArrowRight,
+        A::OpenBeside(_)
+        | A::SplitTab(..)
+        | A::SplitAndMove(_)
+        | A::Unsplit(_)
+        | A::OpenFolderInDirection { split: true, .. } => Icon::Split,
+        A::MoveTab(..) | A::MoveGroup(..) | A::OpenFolderInDirection { split: false, .. } => {
+            Icon::ArrowRight
+        }
         A::OpenInNewWindow(_) | A::TabInNewWindow { .. } | A::GroupInNewWindow { .. } => {
             Icon::External
         }
@@ -159,6 +165,8 @@ fn access_name(label: &str, action: &SidebarAction) -> Option<&'static str> {
         | A::ClearTag(_)
         | A::DeleteTag(_)
         | A::MoveTab(..)
+        | A::MoveGroup(..)
+        | A::OpenFolderInDirection { .. }
         | A::GroupInNewWindow { .. }
         | A::TransferToGroup { .. } => return None,
     })
@@ -188,6 +196,7 @@ const fn menu_group(action: &SidebarAction) -> u8 {
     match action {
         A::OpenInNewTab(_)
         | A::OpenBeside(_)
+        | A::SplitAndMove(SidebarSubmenu::Folder(_))
         | A::OpenInNewWindow(_)
         | A::OpenRecycleInNewTab
         | A::OpenTags(_)
@@ -217,7 +226,6 @@ const fn menu_group(action: &SidebarAction) -> u8 {
         A::CloseTab(_) | A::CloseOtherTabs(_) | A::CloseAllTabs(_) | A::ReopenClosedTab => 5,
         A::SplitTab(..)
         | A::SplitAndMove(_)
-        | A::MoveTab(..)
         | A::Unsplit(_)
         | A::CloseSide(_)
         | A::TabInNewWindow { .. }
@@ -234,6 +242,8 @@ const fn menu_group(action: &SidebarAction) -> u8 {
         A::ToggleFollow(_) => 14,
         // A heading's own Hide, kept apart from the sections list under it (#465).
         A::HideSection(_) => 15,
+        A::OpenFolderInDirection { split: true, .. } => 16,
+        A::MoveTab(..) | A::MoveGroup(..) | A::OpenFolderInDirection { split: false, .. } => 17,
     }
 }
 
@@ -267,8 +277,12 @@ pub(in crate::workspace) fn file_menu(path: &Path) -> Vec<SidebarRow> {
 pub(in crate::workspace) struct SidebarMenu {
     position: Point<Pixels>,
     items: Vec<(SharedString, SidebarAction)>,
-    submenu: Option<usize>,
+    submenu: Option<SidebarSubmenu>,
+    submenu_highlighted: Option<usize>,
     cursor: Option<usize>,
+    /// Main window's pane area, captured on render so the popup evaluates split/move availability
+    /// against the main window instead of the popup's own bounds.
+    main_area: Bounds<Pixels>,
     /// The tabs when it opened: rows name tabs by index, so a tab opened or closed meanwhile
     /// would make them act on the wrong one; the menu closes instead.
     tabs: Vec<u64>,
@@ -330,13 +344,14 @@ impl Workspace {
             SidebarAction::OpenInNewTab(place.clone()),
         )];
         let tab = &self.tabs[self.active];
-        if !tab.is_split() || !tab.pinned {
+        if !tab.is_split() {
             items.push(row(
-                if tab.is_split() {
-                    t!("menu.open_in_other_pane")
-                } else {
-                    t!("menu.open_in_split")
-                },
+                t!("groups.split_move"),
+                SidebarAction::SplitAndMove(SidebarSubmenu::Folder(place.clone())),
+            ));
+        } else if !tab.pinned {
+            items.push(row(
+                t!("menu.open_in_other_pane"),
                 SidebarAction::OpenBeside(place.clone()),
             ));
         }
@@ -524,7 +539,9 @@ impl Workspace {
             cues,
             items,
             submenu: None,
+            submenu_highlighted: None,
             cursor: None,
+            main_area: Bounds::default(),
             tabs,
             popup: crate::popup::Single::new(),
             focus: cx.focus_handle(),
@@ -687,6 +704,28 @@ impl Workspace {
 
     /// Up and Down: the row before or after, round the ends, as in a Windows menu.
     fn sidebar_menu_step(&mut self, forward: bool, cx: &mut Context<Self>) {
+        if let Some(sub) = self
+            .menu
+            .as_ref()
+            .filter(|m| m.submenu_highlighted.is_some())
+            .and_then(|m| m.submenu.clone())
+        {
+            let count = self.submenu_items(&sub).len();
+            if count == 0 {
+                return;
+            }
+            if let Some(menu) = self.menu.as_mut() {
+                menu.submenu_highlighted = Some(match (menu.submenu_highlighted, forward) {
+                    (None, true) => 0,
+                    (None, false) => count - 1,
+                    (Some(ix), true) => (ix + 1) % count,
+                    (Some(ix), false) => (ix + count - 1) % count,
+                });
+                Self::refresh_menu_popup(menu, cx);
+            }
+            cx.notify();
+            return;
+        }
         let Some(menu) = self.menu.as_mut() else {
             return;
         };
@@ -705,6 +744,22 @@ impl Workspace {
 
     /// Home and End: the first or the last row.
     fn sidebar_menu_edge(&mut self, last: bool, cx: &mut Context<Self>) {
+        if let Some(sub) = self
+            .menu
+            .as_ref()
+            .filter(|m| m.submenu_highlighted.is_some())
+            .and_then(|m| m.submenu.clone())
+        {
+            let Some(end) = self.submenu_items(&sub).len().checked_sub(1) else {
+                return;
+            };
+            if let Some(menu) = self.menu.as_mut() {
+                menu.submenu_highlighted = Some(if last { end } else { 0 });
+                Self::refresh_menu_popup(menu, cx);
+            }
+            cx.notify();
+            return;
+        }
         let Some(menu) = self.menu.as_mut() else {
             return;
         };
@@ -715,9 +770,57 @@ impl Workspace {
         cx.notify();
     }
 
+    /// Right arrow: enters the highlighted row's submenu, if it has one.
+    fn sidebar_menu_right(&mut self, cx: &mut Context<Self>) {
+        let Some(sub) = self.menu.as_ref().and_then(|m| {
+            m.highlighted
+                .and_then(|ix| m.items.get(ix))
+                .and_then(|(_, action)| match action {
+                    SidebarAction::SplitAndMove(sub) => Some(sub.clone()),
+                    _ => None,
+                })
+        }) else {
+            return;
+        };
+        if let Some(menu) = self.menu.as_mut() {
+            menu.submenu = Some(sub);
+            menu.submenu_highlighted = Some(0);
+            Self::refresh_menu_popup(menu, cx);
+        }
+        cx.notify();
+    }
+
+    /// Left arrow: closes the open submenu and returns keyboard focus to the parent menu.
+    fn sidebar_menu_left(&mut self, cx: &mut Context<Self>) {
+        if let Some(menu) = self.menu.as_mut()
+            && (menu.submenu.is_some() || menu.submenu_highlighted.is_some())
+        {
+            menu.submenu = None;
+            menu.submenu_highlighted = None;
+            Self::refresh_menu_popup(menu, cx);
+            cx.notify();
+        }
+    }
+
     /// Enter: runs the highlighted row, as its click does (nothing when it can't run now).
     fn sidebar_menu_confirm(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.drop_stale_menu();
+        let area = self.group_area(window);
+        if let Some((sub, sub_ix)) = self
+            .menu
+            .as_ref()
+            .and_then(|m| Some((m.submenu.clone()?, m.submenu_highlighted?)))
+        {
+            let items = self.submenu_items(&sub);
+            if let Some((_, action)) = items.get(sub_ix) {
+                let action = action.clone();
+                if self.menu_row_enabled(&action, area, cx) {
+                    self.run_sidebar_action(action, window, cx);
+                }
+            }
+            cx.notify();
+            return;
+        }
         let Some((_, action)) = self
             .menu
             .as_ref()
@@ -726,7 +829,16 @@ impl Workspace {
             return;
         };
         let action = action.clone();
-        if self.menu_row_enabled(&action) {
+        if let SidebarAction::SplitAndMove(sub) = action {
+            if let Some(menu) = self.menu.as_mut() {
+                menu.submenu = Some(sub);
+                menu.submenu_highlighted = Some(0);
+                Self::refresh_menu_popup(menu, cx);
+            }
+            cx.notify();
+            return;
+        }
+        if self.menu_row_enabled(&action, area, cx) {
             self.run_sidebar_action(action, window, cx);
         }
         cx.notify();
@@ -762,17 +874,20 @@ impl Workspace {
             return;
         }
         cx.stop_propagation();
+        let area = self.group_area(window);
         // One row has a key (`assign_access`); a row that can't run now doesn't answer to it.
         let hit = self.menu.as_ref().and_then(|menu| {
             menu.access.iter().enumerate().find_map(|(ix, access)| {
                 let (_, action) = menu.items.get(ix)?;
-                (access.is_some_and(|a| a.matches(typed)) && self.menu_row_enabled(action))
-                    .then_some(ix)
+                (access.is_some_and(|a| a.matches(typed))
+                    && self.menu_row_enabled(action, area, cx))
+                .then_some(ix)
             })
         });
         if let Some(ix) = hit {
             if let Some(menu) = self.menu.as_mut() {
                 menu.highlighted = Some(ix);
+                menu.submenu_highlighted = None;
             }
             self.sidebar_menu_confirm(window, cx);
         }
@@ -781,7 +896,7 @@ impl Workspace {
     /// The open menu's rows as a screen reader is told them, under the element that has the keys,
     /// the highlighted one read as focused: a screen reader follows the active window only, and
     /// the menu's own window never is (#322, #795). Only while one is attached.
-    fn told_menu_rows(&self, cx: &App) -> Vec<AnyElement> {
+    fn told_menu_rows(&self, area: Bounds<Pixels>, cx: &App) -> Vec<AnyElement> {
         let Some(menu) = self.menu.as_ref().filter(|_| crate::a11y::active()) else {
             return Vec::new();
         };
@@ -797,7 +912,7 @@ impl Workspace {
                     .id(("sidebar-menu-a11y", ix))
                     .a11y_menu_item(
                         label.clone(),
-                        self.menu_row_enabled(action),
+                        self.menu_row_enabled(action, area, cx),
                         checked,
                         menu.highlighted == Some(ix),
                     )
@@ -825,8 +940,10 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         self.sync_menu_keys(window, cx);
-        let told = self.told_menu_rows(cx);
+        let area = self.group_area(window);
+        let told = self.told_menu_rows(area, cx);
         let menu = self.menu.as_mut()?;
+        menu.main_area = area;
         let focus = menu.focus.clone();
         let at = crate::popup::to_screen(window, menu.position);
         menu.popup.ensure(
@@ -865,9 +982,12 @@ impl Workspace {
                 .on_action(cx.listener(|this, _: &MenuEnd, _, cx| {
                     this.sidebar_menu_edge(true, cx);
                 }))
-                // No submenus: Left and Right do nothing (and don't reach what is behind).
-                .on_action(|_: &MenuLeft, _, _| {})
-                .on_action(|_: &MenuRight, _, _| {})
+                .on_action(cx.listener(|this, _: &MenuLeft, _, cx| {
+                    this.sidebar_menu_left(cx);
+                }))
+                .on_action(cx.listener(|this, _: &MenuRight, _, cx| {
+                    this.sidebar_menu_right(cx);
+                }))
                 .on_action(cx.listener(|this, _: &MenuConfirm, window, cx| {
                     this.sidebar_menu_confirm(window, cx);
                 }))
@@ -918,9 +1038,39 @@ impl Workspace {
     }
 
     /// Whether a menu row can run now; one that can't is shown gray (Reopen closed tab with none
-    /// closed).
-    fn menu_row_enabled(&self, action: &SidebarAction) -> bool {
-        !matches!(action, SidebarAction::ReopenClosedTab) || !self.closed.is_empty()
+    /// closed, or a split/move direction unavailable in the current layout).
+    fn menu_row_enabled(&self, action: &SidebarAction, area: Bounds<Pixels>, cx: &App) -> bool {
+        use SidebarAction as A;
+        match action {
+            A::ReopenClosedTab => !self.closed.is_empty(),
+            A::SplitTab(ix, dir) => self.tabs.get(*ix).is_some_and(|t| {
+                !t.is_split() && self.split_layout_in(t.group, *dir, area).is_some()
+            }),
+            A::MoveTab(ix, dir) => self.can_move_tab_in(*ix, *dir, area),
+            A::MoveGroup(group, dir) => self.can_move_group_in(*group, *dir, area),
+            A::GroupInNewWindow { group, .. } => self.can_open_group_in_new_window(*group, cx),
+            A::OpenFolderInDirection {
+                direction,
+                split: true,
+                ..
+            } => {
+                !self.tabs[self.active].is_split()
+                    && self
+                        .split_layout_in(self.active_group(), *direction, area)
+                        .is_some()
+            }
+            A::OpenFolderInDirection {
+                direction,
+                split: false,
+                ..
+            } => {
+                !self.tabs[self.active].is_split()
+                    && self
+                        .neighbor_in(self.active_group(), *direction, area)
+                        .is_some()
+            }
+            _ => true,
+        }
     }
 
     /// The tab, sidebar or history menu's panel, drawn in its own window. It looks like the file
@@ -932,7 +1082,12 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let menu = self.menu.as_ref()?;
-        let submenu = menu.submenu.map(|index| self.tab_direction_menu(index));
+        let area = menu.main_area;
+        let open_submenu = menu.submenu.clone();
+        let submenu = open_submenu
+            .as_ref()
+            .map(|sub| self.submenu_items(sub))
+            .filter(|items| !items.is_empty());
         Some(
             div()
                 .flex()
@@ -941,46 +1096,61 @@ impl Workspace {
                     &menu.items,
                     menu.popup.owner(),
                     menu.highlighted.or(menu.cursor),
+                    open_submenu.as_ref(),
                     &menu.access,
                     menu.cues,
+                    area,
+                    false,
                     max_h,
                     cx,
                 ))
                 .children(submenu.map(|items| {
-                    div().id("tab-direction-menu").ml(theme::s_2()).child(
-                        self.sidebar_menu_contents(
+                    div()
+                        .id("sidebar-submenu")
+                        .ml(theme::s_2())
+                        .child(self.sidebar_menu_contents(
                             &items,
                             menu.popup.owner(),
+                            menu.submenu_highlighted,
                             None,
                             &[],
                             menu.cues,
+                            area,
+                            true,
                             max_h,
                             cx,
-                        ),
-                    )
+                        ))
                 }))
                 .into_any_element(),
         )
     }
 
     #[expect(clippy::too_many_lines, reason = "shared menu row rendering")]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "shared between root and submenu panels"
+    )]
     fn sidebar_menu_contents(
         &self,
         items: &[SidebarRow],
         owner: Option<gpui::AnyWindowHandle>,
         highlighted_ix: Option<usize>,
+        open_submenu: Option<&SidebarSubmenu>,
         access_keys: &[Option<Access>],
         cues: Cues,
+        area: Bounds<Pixels>,
+        is_submenu: bool,
         max_h: Pixels,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let id_base = if is_submenu { 1000 } else { 0 };
         let mut rows: Vec<AnyElement> = Vec::with_capacity(items.len() * 2);
         for (ix, (label, action)) in items.iter().enumerate() {
             if line_before(items, ix) {
                 rows.push(
                     div()
                         // A screen reader tells the groups apart by the line, as the eye does.
-                        .id(("sidebar-menu-line", ix))
+                        .id(("sidebar-menu-line", id_base + ix))
                         .role(gpui::Role::Splitter)
                         .h(px(1.))
                         .my(theme::s_4())
@@ -990,8 +1160,8 @@ impl Workspace {
                 );
             }
             let action = action.clone();
-            let submenu = match action {
-                SidebarAction::SplitAndMove(index) => Some(index),
+            let submenu = match &action {
+                SidebarAction::SplitAndMove(sub) => Some(sub.clone()),
                 _ => None,
             };
             let folder = matches!(
@@ -1001,7 +1171,7 @@ impl Workspace {
             // Where a history folder is, so two folders of the same name tell apart.
             let detail = menu_detail(&action);
             let shortcut = self.menu_shortcut(&action, cx);
-            let enabled = self.menu_row_enabled(&action);
+            let enabled = self.menu_row_enabled(&action, area, cx);
             // A shown section's row in the menu of the sidebar's empty space has its check.
             let checked = matches!(
                 action,
@@ -1028,11 +1198,13 @@ impl Workspace {
                             theme::text_disabled()
                         })
                 }));
-            let highlighted = highlighted_ix == Some(ix);
+            let submenu_open = submenu.is_some() && submenu.as_ref() == open_submenu;
+            let highlighted = highlighted_ix == Some(ix) || submenu_open;
             let access = access_keys.get(ix).copied().flatten();
+            let close_on_hover = !is_submenu && submenu.is_none();
             rows.push(
                 div()
-                    .id(("sidebar-menu-item", ix))
+                    .id(("sidebar-menu-item", id_base + ix))
                     .a11y_menu_item(label.clone(), enabled, checked, submenu.is_some())
                     .when_some(
                         shortcut.clone(),
@@ -1085,19 +1257,31 @@ impl Workspace {
                                 .child(s),
                         )
                     })
-                    .when_some(submenu, |d, index| {
+                    .when_some(submenu, |d, sub| {
                         d.child(
                             svg()
                                 .path(Icon::ChevronRight.path())
-                                .size(theme::icon_sm())
-                                .flex_none(),
+                                .size(theme::icon())
+                                .flex_none()
+                                .text_color(theme::text_subtle()),
                         )
                         .on_hover(crate::popup::listener_in(
                             owner,
                             cx,
                             move |this, hovered: &bool, _, cx| {
                                 if *hovered {
-                                    this.set_tab_submenu(index, cx);
+                                    this.set_menu_submenu(Some(sub.clone()), cx);
+                                }
+                            },
+                        ))
+                    })
+                    .when(close_on_hover, |d| {
+                        d.on_hover(crate::popup::listener_in(
+                            owner,
+                            cx,
+                            |this, hovered: &bool, _, cx| {
+                                if *hovered {
+                                    this.set_menu_submenu(None, cx);
                                 }
                             },
                         ))
@@ -1117,7 +1301,11 @@ impl Workspace {
             );
         }
         div()
-            .id("sidebar-menu")
+            .id(if is_submenu {
+                "sidebar-submenu-panel"
+            } else {
+                "sidebar-menu"
+            })
             .role(gpui::Role::Menu)
             .occlude()
             // As wide as the file list's menu at least.
@@ -1134,18 +1322,27 @@ impl Workspace {
             .children(rows)
             // Like the list's context menu: fades in, again for each new menu.
             .with_animation(
-                "sidebar-menu-enter",
+                if is_submenu {
+                    "sidebar-submenu-enter"
+                } else {
+                    "sidebar-menu-enter"
+                },
                 crate::motion::menu_enter(),
                 crate::motion::fade_in,
             )
             .into_any_element()
     }
 
-    pub(super) fn set_tab_submenu(&mut self, index: usize, cx: &mut Context<Self>) {
+    pub(super) fn set_menu_submenu(
+        &mut self,
+        submenu: Option<SidebarSubmenu>,
+        cx: &mut Context<Self>,
+    ) {
         if let Some(menu) = self.menu.as_mut()
-            && menu.submenu != Some(index)
+            && menu.submenu != submenu
         {
-            menu.submenu = Some(index);
+            menu.submenu = submenu;
+            menu.submenu_highlighted = None;
             Self::refresh_menu_popup(menu, cx);
         }
     }
@@ -1158,22 +1355,76 @@ impl Workspace {
         }
     }
 
-    fn tab_direction_menu(&self, index: usize) -> Vec<SidebarRow> {
+    fn submenu_items(&self, submenu: &SidebarSubmenu) -> Vec<SidebarRow> {
+        use crate::workspace::groups::DIRECTIONS;
         let mut items = Vec::new();
-        if self.groups.layout.groups().len() < crate::workspace::groups::MAX_GROUPS {
-            items.extend(crate::workspace::groups::DIRECTIONS.map(|direction| {
-                row(
-                    direction.split_label(),
-                    SidebarAction::SplitTab(index, direction),
-                )
-            }));
+        match submenu {
+            SidebarSubmenu::Tab(index) => {
+                items.extend(DIRECTIONS.map(|direction| {
+                    row(
+                        direction.split_label(),
+                        SidebarAction::SplitTab(*index, direction),
+                    )
+                }));
+                items.extend(DIRECTIONS.map(|direction| {
+                    row(
+                        direction.move_label(),
+                        SidebarAction::MoveTab(*index, direction),
+                    )
+                }));
+            }
+            SidebarSubmenu::Group {
+                group,
+                include_new_window,
+            } => {
+                let Some(index) = self.group_tab(*group) else {
+                    return items;
+                };
+                items.extend(DIRECTIONS.map(|direction| {
+                    row(
+                        direction.split_label(),
+                        SidebarAction::SplitTab(index, direction),
+                    )
+                }));
+                items.extend(DIRECTIONS.map(|direction| {
+                    row(
+                        direction.move_label(),
+                        SidebarAction::MoveGroup(*group, direction),
+                    )
+                }));
+                if *include_new_window {
+                    items.push(row(
+                        t!("groups.move_pane_window"),
+                        SidebarAction::GroupInNewWindow {
+                            group: *group,
+                            move_tabs: true,
+                        },
+                    ));
+                }
+            }
+            SidebarSubmenu::Folder(path) => {
+                items.extend(DIRECTIONS.map(|direction| {
+                    row(
+                        direction.split_label(),
+                        SidebarAction::OpenFolderInDirection {
+                            path: path.clone(),
+                            direction,
+                            split: true,
+                        },
+                    )
+                }));
+                items.extend(DIRECTIONS.map(|direction| {
+                    row(
+                        direction.open_in_pane_label(),
+                        SidebarAction::OpenFolderInDirection {
+                            path: path.clone(),
+                            direction,
+                            split: false,
+                        },
+                    )
+                }));
+            }
         }
-        items.extend(crate::workspace::groups::DIRECTIONS.map(|direction| {
-            row(
-                direction.move_label(),
-                SidebarAction::MoveTab(index, direction),
-            )
-        }));
         items
     }
 
@@ -1189,12 +1440,26 @@ impl Workspace {
         } else {
             (t!("window.maximize"), SidebarAction::WindowMaximize)
         };
-        let items = vec![
+        let mut items = vec![
             // As in a browser's menu on the tab bar's empty space (#668).
             (
                 t!("sidebar.reopen_closed_tab").to_string().into(),
                 SidebarAction::ReopenClosedTab,
             ),
+        ];
+        let active_folder = !self.tabs[self.active].is_split()
+            && self.page_title(self.active_view().entity_id()).is_none()
+            && self.active_view().read(cx).display_path().is_some();
+        if active_folder {
+            items.push(row(
+                t!("groups.split_move"),
+                SidebarAction::SplitAndMove(SidebarSubmenu::Group {
+                    group: self.active_group(),
+                    include_new_window: true,
+                }),
+            ));
+        }
+        items.extend([
             (
                 t!("window.minimize").to_string().into(),
                 SidebarAction::WindowMinimize,
@@ -1208,7 +1473,7 @@ impl Workspace {
                 t!("settings.menu").to_string().into(),
                 SidebarAction::OpenSettings,
             ),
-        ];
+        ]);
         self.open_sidebar_menu(position, items, cx);
     }
 
@@ -1306,7 +1571,7 @@ impl Workspace {
             }
             items.push(row(
                 t!("groups.split_move"),
-                SidebarAction::SplitAndMove(ix),
+                SidebarAction::SplitAndMove(SidebarSubmenu::Tab(ix)),
             ));
         }
         if folder_tab && self.can_open_tab_in_new_window(ix, cx) {

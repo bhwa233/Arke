@@ -202,6 +202,29 @@ impl Workspace {
                 window,
                 cx,
             ),
+            ExplorerEvent::SplitPane(direction) => {
+                self.split_group_tab(tab_ix, *direction, window, cx);
+            }
+            ExplorerEvent::MovePane(direction) => {
+                self.move_group(self.tabs[tab_ix].group, *direction, window, cx);
+            }
+            ExplorerEvent::MovePaneToNewWindow => {
+                self.group_in_new_window(self.tabs[tab_ix].group, true, window, cx);
+            }
+            ExplorerEvent::OpenFolderInDirection {
+                path,
+                direction,
+                split,
+            } => {
+                self.open_folder_in_direction(
+                    self.tabs[tab_ix].group,
+                    *direction,
+                    path.clone(),
+                    *split,
+                    window,
+                    cx,
+                );
+            }
             ExplorerEvent::LockedNav { path, select } => {
                 self.open_child_tab(tab_ix, path.clone(), true, window, cx);
                 if !select.is_empty() {

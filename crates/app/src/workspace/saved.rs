@@ -7,37 +7,44 @@
 //!   or modified time (`arke_core::compare`, run off the UI thread). Stops when either pane goes
 //!   to another folder; refreshes when a listing changes.
 //! - **Saved workspaces**: the open tabs, with their splits and folders, saved under a name
-//!   (`saved_workspaces.rs`). Opening one replaces the open tabs; pinned tabs stay.
+//!   (`saved_workspaces.rs`). Opening one restores it in a new window.
 
+use std::cell::Cell;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::sync::Arc;
 
 use arke_core::NavKind;
 use arke_core::path::{PathMove, apply_move, path_move};
 use gpui::{
-    App, ClickEvent, Context, Entity, EventEmitter, Focusable, SharedString, Subscription, Task,
-    Window, div, prelude::*, svg,
+    AnyElement, App, Bounds, ClickEvent, Context, Entity, EventEmitter, Focusable, MouseButton,
+    MouseDownEvent, Pixels, SharedString, Subscription, Task, Window, anchored, canvas, deferred,
+    div, point, prelude::*, px, svg,
 };
 use rust_i18n::t;
 
-use super::{Tab, Workspace};
+use super::Workspace;
 use crate::a11y::A11yExt as _;
 use crate::assets::Icon;
 use crate::explorer::Explorer;
 use crate::saved_workspaces::{SavedWorkspace, WorkspaceStore, clean_name};
-use crate::settings::SessionTab;
 use crate::text_input::{InputEvent, TextInput};
 use crate::theme;
 use crate::workspace::TooltipBelowExt as _;
 
-/// This window's saved workspaces: the Workspaces panel while it is open, and the saved workspace
-/// its tabs came from. Only this module changes it; the session code reads what the window shows
-/// with [`Saved::shown`] and puts it back with [`Saved::restore_shown`].
+/// This window's saved workspaces: the Workspaces panel while it is open, the title bar's
+/// Workspaces dropdown, and the saved workspace its tabs came from. Only this module changes it;
+/// the session code reads what the window shows with [`Saved::shown`] and puts it back with
+/// [`Saved::restore_shown`].
 pub(super) struct Saved {
     /// The Workspaces panel, while it is open.
     panel: Option<(Entity<WorkspacesPanel>, Subscription)>,
     /// The panel closed without a choice, fading out (it draws itself leaving).
     closing: Option<crate::motion::Leaving<Entity<WorkspacesPanel>>>,
+    /// Whether the title bar's Workspaces dropdown is open.
+    dropdown: bool,
+    /// Where the title bar's Workspaces button was drawn last frame (anchors the dropdown).
+    button_bounds: Rc<Cell<Bounds<Pixels>>>,
     /// The saved workspace this window was opened from or saved as last (#269).
     shown: Option<ShownWorkspace>,
 }
@@ -45,10 +52,12 @@ pub(super) struct Saved {
 impl Saved {
     /// No panel open and no saved workspace shown. The window follows the saved workspaces itself
     /// (`redraw::Stores::WORKSPACES`).
-    pub(super) const fn new() -> Self {
+    pub(super) fn new() -> Self {
         Self {
             panel: None,
             closing: None,
+            dropdown: false,
+            button_bounds: Rc::default(),
             shown: None,
         }
     }
@@ -399,6 +408,7 @@ impl Workspace {
 
     /// Opens the Workspaces panel: save the open tabs, open, rename or delete saved ones.
     pub(crate) fn open_workspaces(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.saved.dropdown = false;
         if self.saved.panel.is_some() {
             return;
         }
@@ -406,18 +416,19 @@ impl Workspace {
         let panel = cx.new(|cx| WorkspacesPanel::new(snapshot, window, cx));
         let events = cx.subscribe_in(&panel, window, |this, panel, event, window, cx| {
             if let PanelEvent::Renamed { from, to } = event {
-                // The panel stays open; the name shown beside the tabs follows.
-                if let Some(shown) = this.saved.shown.as_mut()
-                    && shown.name.to_lowercase() == from.to_lowercase()
-                {
-                    shown.name.clone_from(to);
-                }
-                cx.notify();
+                // The panel stays open; the name shown beside the tabs follows in every window.
+                this.rename_shown_workspace(from, to, cx);
+                let from = from.clone();
+                let to = to.clone();
+                let current = window.window_handle();
+                cx.defer(move |cx| {
+                    rename_shown_workspace_everywhere(&from, &to, current, cx);
+                });
                 return;
             }
             this.saved.panel = None;
             match event {
-                PanelEvent::Open(name) => this.open_saved_workspace(name, window, cx),
+                PanelEvent::Open(name) => this.open_saved_workspace(name, cx),
                 PanelEvent::Saved(name) => {
                     this.saved.shown = Some(ShownWorkspace {
                         name: name.clone(),
@@ -464,117 +475,117 @@ impl Workspace {
         });
     }
 
-    /// Opens the saved workspace `name`: its tabs replace the open ones, except pinned tabs,
-    /// which stay (a pinned tab the workspace also has isn't opened twice). The replaced tabs can
-    /// be brought back with Ctrl+Shift+T.
-    pub(crate) fn open_saved_workspace(
-        &mut self,
-        name: &str,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    /// Opens the saved workspace `name` in a new window, leaving this window's tabs and layout
+    /// untouched.
+    pub(crate) fn open_saved_workspace(&self, name: &str, cx: &mut Context<Self>) {
         let saved: Option<SavedWorkspace> = WorkspaceStore::global(cx)
             .read(cx)
             .workspaces()
             .get(name)
             .cloned();
-        let Some(saved) = saved.filter(|w| !w.tabs.is_empty()) else {
+        let Some((path, session)) = saved.and_then(session_from_saved) else {
             return;
         };
-        let name = saved.name;
-        let mut saved = crate::settings::Session {
-            tabs: saved.tabs,
-            active: saved.active,
-            groups: saved.groups,
-            workspace: None,
-            other: serde_json::Map::new(),
-        };
-        saved.migrate_groups();
-        let replaced: Vec<u64> = self
-            .tabs
-            .iter()
-            .filter(|t| !t.pinned)
-            .map(|t| t.id)
-            .collect();
-        let pinned: Vec<(u64, Vec<PathBuf>)> = self
-            .tabs
-            .iter()
-            .filter(|t| t.pinned)
-            .map(|t| (t.id, tab_paths(t, cx)))
-            .collect();
-        let mut active = None;
-        let mut first = None;
-        let mut opened = Vec::with_capacity(saved.tabs.len());
-        let mut group_tabs = vec![None; saved.tabs.len()];
-        for (ix, tab) in saved.tabs.iter().enumerate() {
-            // The same folders in another spelling (`C:\Work` and `c:\work\`) are the same tab.
-            let already = tab
-                .pinned
-                .then(|| {
-                    pinned.iter().find(|(_, p)| {
-                        p.len() == tab.panes.len()
-                            && p.iter()
-                                .zip(&tab.panes)
-                                .all(|(a, b)| crate::explorer::same_folder(a, b))
-                    })
-                })
-                .flatten();
-            let id = match already {
-                Some((id, _)) => *id,
-                None => match self.open_saved_tab(tab, window, cx) {
-                    Some(id) => id,
-                    None => continue,
-                },
-            };
-            first.get_or_insert(id);
-            opened.push(id);
-            group_tabs[ix] = Some(id);
-            if ix == saved.active {
-                active = Some(id);
-            }
-        }
-        // Close the replaced tabs from the back so indices stay valid.
-        for ix in (0..self.tabs.len()).rev() {
-            if replaced.contains(&self.tabs[ix].id) {
-                self.remember_closed(ix, cx);
-                self.tabs.remove(ix);
-            }
-        }
-        self.restore_groups(saved.groups.as_ref(), &group_tabs);
-        self.keep_pins_first();
-        self.saved.shown = (!opened.is_empty()).then_some(ShownWorkspace { name, tabs: opened });
-        let active = active.or(first);
-        self.active = self
-            .tabs
-            .iter()
-            .position(|t| Some(t.id) == active)
-            .unwrap_or(0);
-        self.focus_active(window, cx);
-        cx.notify();
+        let services = self.services.clone();
+        cx.defer(move |cx| {
+            crate::app_windows::open_saved_workspace_window(cx, &services, path, session);
+        });
     }
 
-    /// Opens one saved tab at the end; returns its id.
-    fn open_saved_tab(
-        &mut self,
-        saved: &SessionTab,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Option<u64> {
-        let first = saved.panes.first()?.clone();
-        let at = self.tabs.len();
-        let ix = self.insert_tab(first, at, false, window, cx);
-        if let Some(second) = saved.panes.get(1) {
-            self.split(ix, second.clone(), window, cx);
+    fn rename_shown_workspace(&mut self, from: &str, to: &str, cx: &mut Context<Self>) {
+        if let Some(shown) = self.saved.shown.as_mut()
+            && shown.name.to_lowercase() == from.to_lowercase()
+        {
+            to.clone_into(&mut shown.name);
+            cx.notify();
         }
-        let tab = self.tabs.get_mut(ix)?;
-        if tab.is_split() {
-            tab.active_pane = saved.active_pane.min(1);
-            tab.ratio = saved.ratio.clamp(0.2, 0.8);
-            tab.synced = saved.synced;
-        }
-        tab.pinned = saved.pinned;
-        Some(tab.id)
     }
+}
+
+fn rename_shown_workspace_everywhere(
+    from: &str,
+    to: &str,
+    skip: gpui::AnyWindowHandle,
+    cx: &mut App,
+) {
+    for handle in cx.windows() {
+        if handle == skip {
+            continue;
+        }
+        if let Some(workspace) = handle.downcast::<Workspace>() {
+            let _ = workspace.update(cx, |ws, _, cx| ws.rename_shown_workspace(from, to, cx));
+        }
+    }
+}
+
+/// Builds the session a new window restores for `saved`, along with its first folder.
+/// Tabs without a folder (for example from a hand-edited file) are dropped and group/active
+/// indices are remapped so `restore_session`'s `reuse_first` matches `tabs[0]`.
+fn session_from_saved(saved: SavedWorkspace) -> Option<(PathBuf, crate::settings::Session)> {
+    let mut tabs = Vec::with_capacity(saved.tabs.len());
+    let mut remap = Vec::with_capacity(saved.tabs.len());
+    for tab in saved.tabs {
+        if tab.panes.is_empty() {
+            remap.push(None);
+        } else {
+            let next = tabs.len();
+            remap.push(Some(next));
+            tabs.push(tab);
+        }
+    }
+    let first = tabs.first()?.panes.first()?.clone();
+    let active = remap
+        .get(saved.active)
+        .copied()
+        .flatten()
+        .unwrap_or_else(|| saved.active.min(tabs.len() - 1));
+    let groups = saved.groups.and_then(|groups| {
+        let mut remapped_groups = Vec::with_capacity(groups.groups.len());
+        for group in groups.groups {
+            let group_tabs: Vec<usize> = group
+                .tabs
+                .into_iter()
+                .filter_map(|ix| remap.get(ix).copied().flatten())
+                .collect();
+            if group_tabs.is_empty() {
+                continue;
+            }
+            let group_active = remap
+                .get(group.active)
+                .copied()
+                .flatten()
+                .filter(|ix| group_tabs.contains(ix))
+                .unwrap_or(group_tabs[0]);
+            remapped_groups.push(super::groups::SessionGroup {
+                id: group.id,
+                tabs: group_tabs,
+                active: group_active,
+            });
+        }
+        let layout = groups
+            .layout
+            .retain(|id| remapped_groups.iter().any(|group| group.id == id))?;
+        layout.is_split().then_some(super::groups::SessionGroups {
+            layout,
+            groups: remapped_groups,
+            synced: groups.synced,
+        })
+    });
+    let workspace = Some(crate::settings::SessionWorkspace {
+        name: saved.name,
+        tabs: (0..tabs.len()).collect(),
+        other: serde_json::Map::new(),
+    });
+    Some((
+        first,
+        crate::settings::Session {
+            tabs,
+            active,
+            groups,
+            workspace,
+            other: serde_json::Map::new(),
+        },
+    ))
 }
 
 /// `base` followed by `names`, each matched case-insensitively against the folders actually
@@ -595,14 +606,6 @@ fn find_subfolder(
         dir.push(&*found.name);
     }
     Some(dir)
-}
-
-/// Folder of each pane of a tab.
-fn tab_paths(tab: &Tab, cx: &App) -> Vec<PathBuf> {
-    tab.panes
-        .iter()
-        .filter_map(|p| p.view.read(cx).display_path().map(Path::to_path_buf))
-        .collect()
 }
 
 /// The saved workspace a window shows (#269): opened from it, or saved as it last.
@@ -632,12 +635,12 @@ impl ShownWorkspace {
 impl Workspace {
     /// The name of the saved workspace this window shows, while one of its tabs is open and it
     /// is still saved.
-    pub(super) fn shown_workspace_name(&self, cx: &mut App) -> Option<String> {
+    pub(crate) fn shown_workspace_name(&self, cx: &App) -> Option<String> {
         let shown = self.saved.shown.as_ref()?;
         if !self.tabs.iter().any(|t| shown.tabs.contains(&t.id)) {
             return None;
         }
-        let store = WorkspaceStore::global(cx);
+        let store = WorkspaceStore::try_global(cx)?;
         store
             .read(cx)
             .workspaces()
@@ -645,47 +648,218 @@ impl Workspace {
             .map(|w| w.name.clone())
     }
 
-    /// The workspace's name, small and muted, after the Tabs heading or before the Workspaces
-    /// button of the tab strip.
-    pub(super) fn workspace_label(&self, cx: &mut App) -> Option<gpui::Div> {
-        workspace_label_of(self.shown_workspace_name(cx))
-    }
-
     /// The tab list's name for screen readers: "Tabs", then the workspace's name.
-    pub(super) fn tabs_label(&self, cx: &mut App) -> String {
+    pub(super) fn tabs_label(&self, cx: &App) -> String {
         tabs_label_of(self.shown_workspace_name(cx))
     }
 
-    /// Tabs header and tab strip button that opens the Workspaces panel of window `ws`.
-    pub(super) fn workspaces_button(ws: gpui::WeakEntity<Self>) -> gpui::Stateful<gpui::Div> {
-        crate::components::IconButton::new(
-            "open-workspaces",
-            Icon::Workspaces,
-            t!("workspaces.title").into_owned(),
+    /// Toggles the title bar's Workspaces dropdown.
+    pub(super) fn toggle_workspaces_dropdown(&mut self, cx: &mut Context<Self>) {
+        self.menu = None;
+        self.saved.dropdown = !self.saved.dropdown;
+        cx.notify();
+    }
+
+    /// Closes the title bar's Workspaces dropdown if it is open.
+    pub(super) fn close_workspaces_dropdown(&mut self, cx: &mut Context<Self>) -> bool {
+        if std::mem::take(&mut self.saved.dropdown) {
+            cx.notify();
+            true
+        } else {
+            false
+        }
+    }
+
+    /// State needed by views outside `Workspace` (such as Settings) to draw the title bar's
+    /// Workspaces dropdown button.
+    pub(super) fn title_workspaces_control_state(
+        &self,
+        cx: &App,
+    ) -> (Option<String>, bool, Rc<Cell<Bounds<Pixels>>>) {
+        (
+            self.shown_workspace_name(cx),
+            self.saved.dropdown,
+            Rc::clone(&self.saved.button_bounds),
         )
-        .size(crate::components::IconButtonSize::Compact)
-        .icon_color(theme::text_subtle())
-        .into_div()
-        .on_click(move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
-            let _ = ws.update(cx, |this, cx| this.open_workspaces(window, cx));
-        })
-        .tooltip_below(t!("workspaces.title").into_owned())
+    }
+
+    /// Title bar Workspaces control: dropdown button anchored on the left of the title bar.
+    pub(super) fn title_workspaces_control(&self, cx: &mut Context<Self>) -> AnyElement {
+        title_workspaces_control_of(
+            cx.entity().downgrade(),
+            self.shown_workspace_name(cx),
+            self.saved.dropdown,
+            Rc::clone(&self.saved.button_bounds),
+        )
+    }
+
+    /// Floating dropdown menu under the title bar's Workspaces button: lists saved workspaces
+    /// (clicking opens one in a new window) and a "New workspace…" action to create/manage them.
+    pub(super) fn render_workspaces_dropdown(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if !self.saved.dropdown {
+            return None;
+        }
+        let list: Vec<SavedWorkspace> = WorkspaceStore::global(cx)
+            .read(cx)
+            .workspaces()
+            .list()
+            .to_vec();
+        let count = list.len() + 1;
+        let saved_section: AnyElement = if list.is_empty() {
+            div()
+                .h(theme::h_ctl_md())
+                .px(theme::s_12())
+                .flex()
+                .items_center()
+                .text_size(theme::fs_13())
+                .text_color(theme::text_subtle())
+                .child(t!("workspaces.none").into_owned())
+                .into_any_element()
+        } else {
+            let rows: Vec<AnyElement> = list
+                .iter()
+                .enumerate()
+                .map(|(ix, saved)| {
+                    let name = saved.name.clone();
+                    crate::components::MenuRow::new(("ws-menu-row", ix), saved.name.clone())
+                        .selector(format!("ws-menu-row-{ix}"))
+                        .icon(Icon::Workspaces)
+                        .detail(workspace_detail(saved))
+                        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                            this.saved.dropdown = false;
+                            this.open_saved_workspace(&name, cx);
+                            cx.notify();
+                        }))
+                        .into_any_element()
+                })
+                .collect();
+            div()
+                .id("workspaces-dropdown-list")
+                .max_h(theme::scaled_px(320.))
+                .overflow_y_scroll()
+                .flex()
+                .flex_col()
+                .children(rows)
+                .into_any_element()
+        };
+        let new_row =
+            crate::components::MenuRow::new("ws-menu-new", t!("workspaces.new").into_owned())
+                .selector("ws-menu-new")
+                .icon(Icon::Plus)
+                .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                    this.saved.dropdown = false;
+                    this.open_workspaces(window, cx);
+                }))
+                .into_any_element();
+        let bounds = self.saved.button_bounds.get();
+        let pos = if bounds.size.width > px(0.) {
+            point(bounds.left(), bounds.bottom() + theme::s_4())
+        } else {
+            point(theme::sidebar_width() + theme::s_8(), theme::h_bar())
+        };
+        let button_bounds = Rc::clone(&self.saved.button_bounds);
+        let panel = crate::components::Dropdown::new("workspaces-dropdown", count)
+            .label(t!("workspaces.title").into_owned())
+            .min_w(theme::scaled_px(240.))
+            .max_w(theme::scaled_px(340.))
+            .child(saved_section)
+            .child(crate::components::dropdown_divider())
+            .child(new_row)
+            .into_div()
+            .on_mouse_down(MouseButton::Left, |_: &MouseDownEvent, _, cx| {
+                cx.stop_propagation();
+            })
+            .on_mouse_down_out(cx.listener(move |this, e: &MouseDownEvent, _, cx| {
+                if !button_bounds.get().contains(&e.position) && this.saved.dropdown {
+                    this.saved.dropdown = false;
+                    cx.notify();
+                }
+            }));
+        Some(
+            deferred(
+                anchored()
+                    .position(pos)
+                    .snap_to_window_with_margin(theme::s_8())
+                    .child(panel),
+            )
+            .with_priority(3)
+            .into_any_element(),
+        )
     }
 }
 
-/// The name of the saved workspace a window shows (`name`), small and muted, after the Tabs
-/// heading or before the Workspaces button of the tab strip.
-pub(super) fn workspace_label_of(name: Option<String>) -> Option<gpui::Div> {
-    let name = name?;
-    Some(
-        div()
-            .debug_selector(|| "tabs-workspace".to_owned())
-            .min_w_0()
-            .truncate()
-            .text_size(theme::fs_12())
-            .text_color(theme::text_subtle())
-            .child(name),
-    )
+/// Title bar Workspaces dropdown button for `ws`, anchored at the left of the title bar.
+pub(super) fn title_workspaces_control_of(
+    ws: gpui::WeakEntity<Workspace>,
+    name: Option<String>,
+    open: bool,
+    bounds: Rc<Cell<Bounds<Pixels>>>,
+) -> AnyElement {
+    let has_name = name.is_some();
+    let label = name.unwrap_or_else(|| t!("workspaces.title").into_owned());
+    let button = crate::components::Button::new("open-workspaces", label)
+        .variant(crate::components::ButtonVariant::Quiet)
+        .size(crate::components::ButtonSize::Small)
+        .icon(Icon::Workspaces)
+        .into_div()
+        .relative()
+        .aria_expanded(open)
+        .max_w(theme::scaled_px(200.))
+        .when(open, |d| {
+            d.bg(theme::wash_strong()).text_color(theme::text())
+        })
+        .child(
+            svg()
+                .path(Icon::ChevronRight.path())
+                .flex_none()
+                .size(theme::icon_sm())
+                .text_color(if open {
+                    theme::text()
+                } else {
+                    theme::text_subtle()
+                })
+                .with_transformation(gpui::Transformation::rotate(gpui::radians(
+                    std::f32::consts::FRAC_PI_2,
+                ))),
+        )
+        .child(
+            canvas(
+                move |b, _, _| {
+                    bounds.set(b);
+                },
+                |_, (), _, _| {},
+            )
+            .absolute()
+            .inset_0(),
+        )
+        .on_click(move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
+            let _ = ws.update(cx, Workspace::toggle_workspaces_dropdown);
+        })
+        .tooltip_below(t!("workspaces.title").into_owned());
+    div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .when(has_name, |d| {
+            d.debug_selector(|| "tabs-workspace".to_owned())
+        })
+        .child(button)
+        .into_any_element()
+}
+
+/// Summary text for a saved workspace ("5 tabs, 4 panes" or "2 tabs").
+fn workspace_detail(saved: &SavedWorkspace) -> String {
+    if let Some(groups) = saved.groups.as_ref().filter(|g| g.layout.is_split()) {
+        let panes = groups.layout.groups().len();
+        tn!("workspaces.tabs_split", saved.tabs.len(), panes = panes).into_owned()
+    } else {
+        let panes: usize = saved.tabs.iter().map(|t| t.panes.len()).sum();
+        if panes > saved.tabs.len() {
+            tn!("workspaces.tabs_split", saved.tabs.len(), panes = panes).into_owned()
+        } else {
+            tn!("workspaces.tabs", saved.tabs.len()).into_owned()
+        }
+    }
 }
 
 /// The tab list's name for screen readers: "Tabs", then the name of the saved workspace shown.
@@ -879,12 +1053,7 @@ impl WorkspacesPanel {
         let open = saved.name.clone();
         let rename = saved.name.clone();
         let delete = saved.name.clone();
-        let panes: usize = saved.tabs.iter().map(|t| t.panes.len()).sum();
-        let detail = if panes > saved.tabs.len() {
-            tn!("workspaces.tabs_split", saved.tabs.len(), panes = panes).into_owned()
-        } else {
-            tn!("workspaces.tabs", saved.tabs.len()).into_owned()
-        };
+        let detail = workspace_detail(saved);
         let spoken = (saved.name.clone(), detail.clone());
         div()
             .id(("ws-row", ix))
@@ -1055,5 +1224,80 @@ impl Render for WorkspacesPanel {
 impl Focusable for WorkspacesPanel {
     fn focus_handle(&self, cx: &App) -> gpui::FocusHandle {
         self.name.read(cx).focus_handle(cx)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::settings::SessionTab;
+    use crate::workspace::groups::{Layout, SessionGroup, SessionGroups};
+
+    fn tab(paths: &[&str]) -> SessionTab {
+        SessionTab {
+            panes: paths.iter().map(PathBuf::from).collect(),
+            active_pane: 0,
+            ratio: 0.5,
+            pinned: false,
+            synced: false,
+            home: false,
+            page: None,
+            other: serde_json::Map::new(),
+        }
+    }
+
+    #[test]
+    fn session_from_saved_drops_empty_tabs_and_remaps_groups() {
+        let saved = SavedWorkspace {
+            name: "Work".to_owned(),
+            tabs: vec![tab(&[]), tab(&[r"C:\a"]), tab(&[r"C:\b"])],
+            active: 2,
+            groups: Some(SessionGroups {
+                layout: Layout::Split {
+                    id: 1,
+                    horizontal: true,
+                    ratio: 0.4,
+                    first: Box::new(Layout::Group(0)),
+                    second: Box::new(Layout::Group(1)),
+                },
+                groups: vec![
+                    SessionGroup {
+                        id: 0,
+                        tabs: vec![0, 1],
+                        active: 0,
+                    },
+                    SessionGroup {
+                        id: 1,
+                        tabs: vec![2],
+                        active: 2,
+                    },
+                ],
+                synced: true,
+            }),
+        };
+        let (first, session) = session_from_saved(saved).expect("valid saved workspace");
+        assert_eq!(first, PathBuf::from(r"C:\a"));
+        assert_eq!(session.tabs.len(), 2);
+        assert_eq!(session.active, 1);
+        let groups = session.groups.expect("split groups kept");
+        assert!(groups.synced);
+        assert_eq!(groups.groups[0].tabs, [0]);
+        assert_eq!(groups.groups[0].active, 0);
+        assert_eq!(groups.groups[1].tabs, [1]);
+        assert_eq!(groups.groups[1].active, 1);
+        let ws = session.workspace.expect("workspace name set");
+        assert_eq!(ws.name, "Work");
+        assert_eq!(ws.tabs, [0, 1]);
+    }
+
+    #[test]
+    fn session_from_saved_rejects_workspaces_with_no_folders() {
+        let empty = SavedWorkspace {
+            name: "Empty".to_owned(),
+            tabs: vec![tab(&[])],
+            active: 0,
+            groups: None,
+        };
+        assert!(session_from_saved(empty).is_none());
     }
 }

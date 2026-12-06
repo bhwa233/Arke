@@ -83,8 +83,8 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if let SidebarAction::SplitAndMove(index) = action {
-            self.set_tab_submenu(index, cx);
+        if let SidebarAction::SplitAndMove(sub) = action {
+            self.set_menu_submenu(Some(sub), cx);
             return;
         }
         self.menu = None;
@@ -187,6 +187,20 @@ impl Workspace {
             SidebarAction::OpenBeside(path) => {
                 self.open_to_side(self.active_group(), path, window, cx);
             }
+            SidebarAction::OpenFolderInDirection {
+                path,
+                direction,
+                split,
+            } => {
+                self.open_folder_in_direction(
+                    self.active_group(),
+                    direction,
+                    path,
+                    split,
+                    window,
+                    cx,
+                );
+            }
             SidebarAction::OpenInNewWindow(path) => {
                 crate::instance::open_new_window(Some(path));
             }
@@ -259,6 +273,9 @@ impl Workspace {
             }
             SidebarAction::MoveTab(ix, direction) => {
                 self.move_group_tab(ix, direction, window, cx);
+            }
+            SidebarAction::MoveGroup(group, direction) => {
+                self.move_group(group, direction, window, cx);
             }
             SidebarAction::CloseGroup(group) => self.close_group(group, window, cx),
             SidebarAction::GroupInNewWindow { group, move_tabs } => {

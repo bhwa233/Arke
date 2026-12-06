@@ -644,7 +644,7 @@ fn tree_folder_menu_creates_inside_nested_folders(cx: &mut TestAppContext) {
         [
             tr("menu.open"),
             tr("menu.open_in_new_tab"),
-            tr("menu.open_in_split"),
+            format!("{} ›", tr("groups.split_move")),
             "—".into(),
             format!("{} ›", tr("menu.new")),
             tr("menu.search_in_folder"),

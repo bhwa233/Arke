@@ -64,9 +64,28 @@ pub(super) use tiles::TILE_LIFT;
 pub(super) use tree::place_default_name;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum SidebarSubmenu {
+    /// Tab right-click "Split and move": 4-direction split + 4-direction tab move.
+    Tab(usize),
+    /// Group/pane right-click "Split and move": 4-direction split + 4-direction group swap/move,
+    /// optionally followed by moving the pane/group into a new window.
+    Group {
+        group: super::groups::GroupId,
+        include_new_window: bool,
+    },
+    /// Folder right-click "Split and move": 4-direction split open + 4-direction open in pane.
+    Folder(PathBuf),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum SidebarAction {
     OpenInNewTab(PathBuf),
     OpenBeside(PathBuf),
+    OpenFolderInDirection {
+        path: PathBuf,
+        direction: super::groups::Direction,
+        split: bool,
+    },
     OpenInNewWindow(PathBuf),
     TogglePin(PathBuf),
     /// Move a tile down to the pinned list.
@@ -96,8 +115,9 @@ pub(super) enum SidebarAction {
     ReopenClosedTab,
     Unsplit(usize),
     SplitTab(usize, super::groups::Direction),
-    SplitAndMove(usize),
+    SplitAndMove(SidebarSubmenu),
     MoveTab(usize, super::groups::Direction),
+    MoveGroup(super::groups::GroupId, super::groups::Direction),
     CloseGroup(super::groups::GroupId),
     GroupInNewWindow {
         group: super::groups::GroupId,

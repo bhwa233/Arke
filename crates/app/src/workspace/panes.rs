@@ -86,6 +86,20 @@ impl Workspace {
             .iter()
             .map(|p| p.view.read(cx).current_path().map(Path::to_path_buf))
             .collect();
+        let can_split = if split {
+            [false; 4]
+        } else {
+            super::groups::DIRECTIONS
+                .map(|d| self.can_split_group(super::groups::FIRST_GROUP, d, window))
+        };
+        let can_move = if split {
+            [false; 4]
+        } else {
+            super::groups::DIRECTIONS
+                .map(|d| self.can_move_group(super::groups::FIRST_GROUP, d, window))
+        };
+        let can_move_to_window =
+            !split && self.can_open_group_in_new_window(super::groups::FIRST_GROUP, cx);
         let last = tab.panes.len() - 1;
         for (i, pane) in tab.panes.iter().enumerate() {
             let info = PaneInfo {
@@ -108,6 +122,10 @@ impl Workspace {
                 reserve,
                 trailing: shared.is_some() && i == last,
                 preview_host: shared.filter(|_| i == tab.active_pane),
+                can_split,
+                can_move,
+                has_neighbor: [false; 4],
+                can_move_to_window,
             };
             pane.view.update(cx, |e, cx| e.set_pane_info(info, cx));
         }
@@ -133,7 +151,8 @@ impl Workspace {
     pub(super) fn render_panes(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let view = self.active_view().clone();
         let title = self.title_layout.clone();
-        let title_row = view.update(cx, |e, cx| e.render_title_row(&title, window, cx));
+        let leading = Some(self.title_workspaces_control(cx));
+        let title_row = view.update(cx, |e, cx| e.render_title_row(&title, leading, window, cx));
         div()
             .flex()
             .flex_col()

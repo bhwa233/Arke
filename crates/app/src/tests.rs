@@ -1797,7 +1797,7 @@ impl gpui::Render for PaneHost {
         let title = self.title.clone();
         let row = self
             .view
-            .update(cx, |e, cx| e.render_title_row(&title, window, cx));
+            .update(cx, |e, cx| e.render_title_row(&title, None, window, cx));
         gpui::div()
             .size_full()
             .flex()

@@ -21,7 +21,7 @@ pub(super) const FIRST_GROUP: GroupId = 0;
 pub(super) const MAX_GROUPS: usize = 4;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Direction {
+pub(crate) enum Direction {
     Left,
     Right,
     Up,
@@ -36,10 +36,20 @@ impl Direction {
     const fn before(self) -> bool {
         matches!(self, Self::Left | Self::Up)
     }
+
+    /// Position of `self` in [`DIRECTIONS`] (`[Right, Down, Left, Up]`).
+    pub(crate) const fn index(self) -> usize {
+        match self {
+            Self::Right => 0,
+            Self::Down => 1,
+            Self::Left => 2,
+            Self::Up => 3,
+        }
+    }
 }
 
 impl Direction {
-    pub(super) fn split_label(self) -> std::borrow::Cow<'static, str> {
+    pub(crate) fn split_label(self) -> std::borrow::Cow<'static, str> {
         t!(match self {
             Self::Left => "groups.split_left",
             Self::Right => "sidebar.split_right",
@@ -48,12 +58,21 @@ impl Direction {
         })
     }
 
-    pub(super) fn move_label(self) -> std::borrow::Cow<'static, str> {
+    pub(crate) fn move_label(self) -> std::borrow::Cow<'static, str> {
         t!(match self {
             Self::Left => "groups.move_left",
             Self::Right => "groups.move_right",
             Self::Up => "groups.move_up",
             Self::Down => "groups.move_down",
+        })
+    }
+
+    pub(crate) fn open_in_pane_label(self) -> std::borrow::Cow<'static, str> {
+        t!(match self {
+            Self::Left => "groups.open_left",
+            Self::Right => "groups.open_right",
+            Self::Up => "groups.open_up",
+            Self::Down => "groups.open_down",
         })
     }
 }
@@ -157,6 +176,26 @@ impl Layout {
             }
             Self::Split { first, second, .. } => {
                 first.set_ratio(target, next) || second.set_ratio(target, next)
+            }
+        }
+    }
+
+    /// Swaps the positions of two leaf groups in the layout tree, preserving split ratios.
+    pub(super) fn swap(&mut self, a: GroupId, b: GroupId) {
+        if a == b {
+            return;
+        }
+        match self {
+            Self::Group(id) => {
+                if *id == a {
+                    *id = b;
+                } else if *id == b {
+                    *id = a;
+                }
+            }
+            Self::Split { first, second, .. } => {
+                first.swap(a, b);
+                second.swap(a, b);
             }
         }
     }
@@ -545,12 +584,20 @@ impl Workspace {
         direction: Direction,
         window: &Window,
     ) -> Option<(Layout, GroupId)> {
+        self.split_layout_in(group, direction, self.group_area(window))
+    }
+
+    pub(super) fn split_layout_in(
+        &self,
+        group: GroupId,
+        direction: Direction,
+        area: Bounds<Pixels>,
+    ) -> Option<(Layout, GroupId)> {
         let mut layout = self.groups.layout.clone();
         let new = layout.max_id().checked_add(1)?;
         if layout.groups().len() >= MAX_GROUPS || !layout.split(group, new, direction) {
             return None;
         }
-        let area = self.group_area(window);
         (layout.min_extent(true) <= area.size.width && layout.min_extent(false) <= area.size.height)
             .then_some((layout, new))
     }
@@ -590,10 +637,17 @@ impl Workspace {
     }
 
     fn neighbor(&self, group: GroupId, direction: Direction, window: &Window) -> Option<GroupId> {
+        self.neighbor_in(group, direction, self.group_area(window))
+    }
+
+    pub(super) fn neighbor_in(
+        &self,
+        group: GroupId,
+        direction: Direction,
+        area: Bounds<Pixels>,
+    ) -> Option<GroupId> {
         let mut bounds = BTreeMap::new();
-        self.groups
-            .layout
-            .bounds(self.group_area(window), &mut bounds);
+        self.groups.layout.bounds(area, &mut bounds);
         let here = *bounds.get(&group)?;
         let spans = |area: Bounds<Pixels>| {
             if direction.horizontal() {
@@ -626,6 +680,115 @@ impl Workspace {
                     .then(a.0.cmp(&b.0))
             })
             .map(|(id, _, _)| id)
+    }
+
+    pub(super) fn has_group_neighbor(
+        &self,
+        group: GroupId,
+        direction: Direction,
+        window: &Window,
+    ) -> bool {
+        self.neighbor(group, direction, window).is_some()
+    }
+
+    pub(super) fn can_split_group(
+        &self,
+        group: GroupId,
+        direction: Direction,
+        window: &Window,
+    ) -> bool {
+        self.split_layout(group, direction, window).is_some()
+    }
+
+    pub(super) fn can_move_group(
+        &self,
+        group: GroupId,
+        direction: Direction,
+        window: &Window,
+    ) -> bool {
+        self.can_move_group_in(group, direction, self.group_area(window))
+    }
+
+    pub(super) fn can_move_group_in(
+        &self,
+        group: GroupId,
+        direction: Direction,
+        area: Bounds<Pixels>,
+    ) -> bool {
+        self.neighbor_in(group, direction, area).is_some()
+            || (self.tabs.iter().filter(|tab| tab.group == group).count() > 1
+                && self.split_layout_in(group, direction, area).is_some())
+    }
+
+    pub(super) fn can_move_tab_in(
+        &self,
+        index: usize,
+        direction: Direction,
+        area: Bounds<Pixels>,
+    ) -> bool {
+        let Some(tab) = self.tabs.get(index) else {
+            return false;
+        };
+        if tab.is_split() {
+            return false;
+        }
+        self.can_move_group_in(tab.group, direction, area)
+    }
+
+    pub(super) fn can_open_group_in_new_window(&self, group: GroupId, cx: &App) -> bool {
+        let mut any = false;
+        for (index, tab) in self.tabs.iter().enumerate() {
+            if tab.group == group {
+                if !self.can_open_tab_in_new_window(index, cx) {
+                    return false;
+                }
+                any = true;
+            }
+        }
+        any
+    }
+
+    /// Moves a group in `direction`: swaps with the adjacent group when one exists, or splits
+    /// out the group's active tab into a new group when it holds multiple tabs.
+    pub(super) fn move_group(
+        &mut self,
+        group: GroupId,
+        direction: Direction,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(target) = self.neighbor(group, direction, window) {
+            self.groups.layout.swap(group, target);
+            self.reconcile_groups();
+            if let Some(active) = self.group_tab(group) {
+                self.activate(active, window, cx);
+            }
+            cx.notify();
+            return;
+        }
+        if self.tabs.iter().filter(|tab| tab.group == group).count() > 1
+            && let Some(index) = self.group_tab(group)
+        {
+            self.move_group_tab(index, direction, window, cx);
+        }
+    }
+
+    /// Opens `path` relative to `source` in `direction`: splits out a new group when `split` is
+    /// true, otherwise opens `path` as a new tab in the existing adjacent group.
+    pub(super) fn open_folder_in_direction(
+        &mut self,
+        source: GroupId,
+        direction: Direction,
+        path: std::path::PathBuf,
+        split: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if split {
+            self.open_group(source, direction, path, window, cx);
+        } else if let Some(target) = self.neighbor(source, direction, window) {
+            self.open_in_group(target, path, window, cx);
+        }
     }
 
     pub(super) fn open_to_side(
@@ -880,19 +1043,17 @@ impl Workspace {
         position: gpui::Point<Pixels>,
         cx: &mut Context<Self>,
     ) {
-        let Some(index) = self.group_tab(group) else {
+        if self.group_tab(group).is_none() {
             return;
-        };
-        let mut rows = Vec::new();
-        if self.groups.layout.groups().len() < MAX_GROUPS {
-            rows.extend(DIRECTIONS.map(|direction| {
-                row(
-                    direction.split_label(),
-                    SidebarAction::SplitTab(index, direction),
-                )
-            }));
         }
-        rows.extend([
+        let rows = vec![
+            row(
+                t!("groups.split_move"),
+                SidebarAction::SplitAndMove(super::sidebar::SidebarSubmenu::Group {
+                    group,
+                    include_new_window: false,
+                }),
+            ),
             row(
                 t!("groups.move_window"),
                 SidebarAction::GroupInNewWindow {
@@ -908,7 +1069,7 @@ impl Workspace {
                 },
             ),
             row(t!("groups.close"), SidebarAction::CloseGroup(group)),
-        ]);
+        ];
         self.open_sidebar_menu(position, rows, cx);
     }
 
@@ -948,6 +1109,10 @@ impl Workspace {
             let peer = pair
                 .then(|| self.group_path(groups[1 - index], cx))
                 .flatten();
+            let can_split = DIRECTIONS.map(|d| self.can_split_group(group, d, window));
+            let has_neighbor = DIRECTIONS.map(|d| self.has_group_neighbor(group, d, window));
+            let can_move = DIRECTIONS.map(|d| self.can_move_group(group, d, window));
+            let can_move_to_window = self.can_open_group_in_new_window(group, cx);
             let info = PaneInfo {
                 group_count: groups.len(),
                 split: true,
@@ -962,6 +1127,10 @@ impl Workspace {
                 synced: pair && self.groups.synced,
                 comparing: self.groups.compare.is_some(),
                 pair_toggles: pair && index == 1,
+                can_split,
+                can_move,
+                has_neighbor,
+                can_move_to_window,
                 ..PaneInfo::default()
             };
             view.update(cx, |view, cx| view.set_pane_info(info, cx));
@@ -971,7 +1140,8 @@ impl Workspace {
     pub(super) fn render_groups(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let view = self.active_view().clone();
         let title = self.title_layout.clone();
-        let title = view.update(cx, |e, cx| e.render_title_row(&title, window, cx));
+        let leading = Some(self.title_workspaces_control(cx));
+        let title = view.update(cx, |e, cx| e.render_title_row(&title, leading, window, cx));
         let mut area = self.group_area(window);
         area.size.width -= self
             .shared_preview
@@ -1180,7 +1350,7 @@ impl Workspace {
             .debug_selector(|| format!("group-tabs-{group}"))
             .relative()
             .child(self.tab_area_recorder(super::tabmove::AreaPart::Group(group)))
-            .a11y(gpui::Role::TabList, t!("sidebar.tabs"))
+            .a11y(gpui::Role::TabList, self.tabs_label(cx))
             .h(theme::h_bar())
             .flex_none()
             .flex()
@@ -1317,7 +1487,7 @@ fn group_drop_preview(mut bounds: Bounds<Pixels>, direction: Direction) -> Bound
     bounds
 }
 
-pub(super) const DIRECTIONS: [Direction; 4] = [
+pub(crate) const DIRECTIONS: [Direction; 4] = [
     Direction::Right,
     Direction::Down,
     Direction::Left,

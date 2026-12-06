@@ -1111,7 +1111,7 @@ fn folder_menus_match_wherever_the_folder_is(cx: &mut TestAppContext) {
     };
     let open = [
         "sidebar.open_in_new_tab|menu.ctrl_click",
-        "menu.open_in_split",
+        "groups.split_move",
         "menu.open_new_window",
         "-",
     ];

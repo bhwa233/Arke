@@ -1,5 +1,5 @@
 //! Saved workspaces: a named set of tabs (with their split panes and folders) to come back to,
-//! like "Work" or "Photos". Opening one replaces the open tabs except the pinned ones.
+//! like "Work" or "Photos". Opening one restores it in a new window.
 //!
 //! Stored in its own file, `%APPDATA%\Arke\workspaces.json`, next to `settings.json` (like
 //! `folder_views.json`): the entries are this computer's paths, so they stay out of settings
@@ -309,6 +309,11 @@ impl WorkspaceStore {
         })
         .detach();
         store
+    }
+
+    /// The app-wide list, if already initialized.
+    pub(crate) fn try_global(cx: &App) -> Option<Entity<Self>> {
+        cx.try_global::<GlobalWorkspaces>().map(|g| g.0.clone())
     }
 
     /// The app-wide list; created in memory only if nothing set it up (GPUI tests).

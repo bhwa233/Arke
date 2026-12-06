@@ -539,6 +539,9 @@ impl Workspace {
                 (MENU_KEYS.contains(&key) || letter) && !event.keystroke.modifiers.modified();
             let handled = weak
                 .update(cx, |this, cx| {
+                    if key == "escape" && this.close_workspaces_dropdown(cx) {
+                        return true;
+                    }
                     if this.step_transfer_menu(key, window, cx) {
                         return true;
                     }

@@ -329,6 +329,37 @@ pub(crate) fn open_moved_tab_window(
     Some(handle)
 }
 
+/// Opens a saved workspace in a new window with normal new-window sizing and placement,
+/// regardless of single window mode, and brings it to the front.
+pub(crate) fn open_saved_workspace_window(
+    cx: &mut App,
+    services: &Services,
+    path: PathBuf,
+    session: settings::Session,
+) -> Option<gpui::WindowHandle<Workspace>> {
+    let first_window = cx.windows().is_empty();
+    let remembered = settings::SettingsStore::global(cx)
+        .read(cx)
+        .settings
+        .window
+        .clone();
+    let start = WindowStart {
+        path,
+        default: false,
+        session: Some(session),
+        bounds: later_window_bounds(first_window, remembered, cx),
+        display: None,
+        focus: true,
+    };
+    let handle = open_workspace_window(cx, services, start, None, Instant::now(), None)?;
+    let _ = handle.update(cx, |_, window, _| {
+        window.activate_window();
+        bring_to_front(window, None);
+    });
+    cx.activate(true);
+    Some(handle)
+}
+
 /// What a new window starts on, and where.
 struct WindowStart {
     path: PathBuf,

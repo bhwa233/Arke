@@ -290,6 +290,7 @@ impl Render for Workspace {
             .children(Self::render_drag_end_watch(cx))
             .children(self.render_tab_drop_watch(cx))
             .children(sidebar_menu)
+            .children(self.render_workspaces_dropdown(cx))
             .children(self.render_tag_popover(cx))
             .children(welcome::welcome_card(window, cx))
             .children(update_page::update_notice(cx))
@@ -396,10 +397,6 @@ impl Workspace {
         Self::horizontal_tabs(cx).then(|| self.render_tab_strip(window, cx).into_any_element())
     }
 
-    #[expect(
-        clippy::too_many_lines,
-        reason = "the strip's layout, read top to bottom"
-    )]
     fn render_tab_strip(&self, _window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         // The active tab's highlight travels to the new one when it changes (#605).
         let active = self.tabs.get(self.active).map(|t| t.id);
@@ -513,12 +510,6 @@ impl Workspace {
                     .min_w(theme::s_32())
                     .h_full(),
             )
-            // The saved workspace this window shows, muted before its button (#269).
-            .children(
-                self.workspace_label(cx)
-                    .map(|label| label.max_w(crate::theme::scaled_px(160.))),
-            )
-            .child(Self::workspaces_button(cx.entity().downgrade()))
             .child(sidebar::tab_layout_button(true))
             // After the tabs, so it reads their layout of this frame.
             .child(self.strip_watch(edges))

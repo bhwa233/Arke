@@ -499,6 +499,19 @@ pub(crate) enum ExplorerEvent {
     SplitGroup {
         down: bool,
     },
+    /// Split the current pane in `direction` showing its current folder.
+    SplitPane(crate::workspace::groups::Direction),
+    /// Move or swap the current pane in `direction`.
+    MovePane(crate::workspace::groups::Direction),
+    /// Move the current pane/group into a new window.
+    MovePaneToNewWindow,
+    /// Open `path` in `direction`: either splitting out a new pane (`split == true`) or opening
+    /// into an existing adjacent pane (`split == false`).
+    OpenFolderInDirection {
+        path: PathBuf,
+        direction: crate::workspace::groups::Direction,
+        split: bool,
+    },
     /// A pinned tab was asked to go to another folder: it stays, and `path` opens in a new tab
     /// with `select` selected there.
     LockedNav {
@@ -613,6 +626,14 @@ pub(crate) struct PaneInfo {
     /// Dual pane: the sync and compare toggles go in this pane's context bar. They act on the
     /// pair, so a split tab draws them once (the rightmost pane), not once per side.
     pub(crate) pair_toggles: bool,
+    /// Which directions (`[Right, Down, Left, Up]`) can split out a new pane from here.
+    pub(crate) can_split: [bool; 4],
+    /// Which directions (`[Right, Down, Left, Up]`) can move/swap this pane.
+    pub(crate) can_move: [bool; 4],
+    /// Which directions (`[Right, Down, Left, Up]`) have an existing adjacent pane.
+    pub(crate) has_neighbor: [bool; 4],
+    /// Whether this pane's group can be moved to a new window.
+    pub(crate) can_move_to_window: bool,
 }
 
 impl Default for PaneInfo {
@@ -629,6 +650,10 @@ impl Default for PaneInfo {
             synced: false,
             comparing: false,
             pair_toggles: false,
+            can_split: [true; 4],
+            can_move: [false; 4],
+            has_neighbor: [false; 4],
+            can_move_to_window: false,
         }
     }
 }

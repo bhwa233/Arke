@@ -242,10 +242,12 @@ impl Explorer {
     }
 
     /// The window's title row, drawn by the active pane (see the module docs). With tabs on top
-    /// it is the same; the tab strip goes under it.
+    /// it is the same; the tab strip goes under it. `leading` holds window-level controls placed
+    /// at the left of the title row (for example, the Workspaces button).
     pub(crate) fn render_title_row(
         &mut self,
         title: &TitleLayout,
+        leading: Option<AnyElement>,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -262,6 +264,14 @@ impl Explorer {
             centered.clamp(middle.left(), last) - middle.left()
         });
         let mut controls: Vec<AnyElement> = Vec::new();
+        if let Some(leading) = leading {
+            controls.push(
+                Self::title_drag("title-start", cx)
+                    .w(theme::s_8())
+                    .into_any_element(),
+            );
+            controls.push(leading);
+        }
         controls.push(
             div()
                 .id("title-middle")

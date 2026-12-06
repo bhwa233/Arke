@@ -184,7 +184,7 @@ impl Workspace {
             },
             Target::Path(path) => path.clone(),
             Target::Workspace(name) => {
-                self.open_saved_workspace(name, window, cx);
+                self.open_saved_workspace(name, cx);
                 return;
             }
             Target::Command(id) => {

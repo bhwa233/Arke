@@ -122,6 +122,16 @@ pub(crate) enum MenuCommand {
     Open,
     OpenInNewTab,
     OpenBeside,
+    /// Split the current pane in `Direction` (background menu).
+    SplitPane(crate::workspace::groups::Direction),
+    /// Move or swap the current pane in `Direction` (background menu).
+    MovePane(crate::workspace::groups::Direction),
+    /// Move the current pane/group into a new window (background menu).
+    MovePaneToNewWindow,
+    /// Open the targeted folder in a newly split pane in `Direction`.
+    OpenFolderSplit(crate::workspace::groups::Direction),
+    /// Open the targeted folder in the existing adjacent pane in `Direction`.
+    OpenFolderInPane(crate::workspace::groups::Direction),
     ExtractToFolder,
     ExtractHere,
     Cut,
@@ -262,8 +272,9 @@ const fn glyph_for(command: MenuCommand) -> Option<Icon> {
     Some(match command {
         C::Open => Icon::Open,
         C::OpenInNewTab => Icon::TabOpen,
-        C::OpenBeside => Icon::Split,
-        C::OpenInNewWindow | C::DropShortcut => Icon::External,
+        C::OpenBeside | C::SplitPane(_) | C::OpenFolderSplit(_) => Icon::Split,
+        C::MovePane(_) | C::OpenFolderInPane(_) => Icon::ArrowRight,
+        C::OpenInNewWindow | C::DropShortcut | C::MovePaneToNewWindow => Icon::External,
         C::Cut | C::DropMove | C::MoveToPeer => Icon::Cut,
         C::Copy | C::CopyAddress | C::DropCopy | C::CopyToPeer => Icon::Copy,
         C::Paste => Icon::Paste,

@@ -446,3 +446,110 @@ fn ctrl_double_click_opens_a_folder_in_a_new_tab(cx: &mut TestAppContext) {
         );
     });
 }
+
+#[gpui::test]
+fn background_and_window_menus_split_and_swap_panes(cx: &mut TestAppContext) {
+    use crate::workspace::groups::Direction;
+
+    let fs = FakeFs::new();
+    fs.insert_dir(r"C:\a", vec![file("one.txt", 1)]);
+    fs.insert_dir(r"C:\b", vec![file("two.txt", 1)]);
+    let (ws, cx) = setup_workspace(cx, fs, r"C:\a");
+    let first = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &first, "load a", loaded(r"C:\a"));
+
+    right_click(&first, cx, None);
+    let split_sub = format!("{} ›", t!("groups.split_move"));
+    let labels = menu_labels(&first, cx).expect("background menu opens");
+    assert!(labels.contains(&split_sub), "{labels:?}");
+    run_command(&first, cx, MenuCommand::SplitPane(Direction::Right));
+    cx.run_until_parked();
+
+    let second = ws.update(cx, |ws, _| ws.active_view().clone());
+    second.update(cx, |e, cx| {
+        e.navigate(PathBuf::from(r"C:\b"), NavKind::New, cx);
+    });
+    wait_until(cx, &second, "load b", loaded(r"C:\b"));
+    cx.update(|window, _| window.refresh());
+    cx.run_until_parked();
+
+    let group_ids = |cx: &mut VisualTestContext| -> Vec<u64> {
+        ws.update(cx, |ws, cx| {
+            ws.session_snapshot(cx)
+                .groups
+                .expect("split")
+                .groups
+                .into_iter()
+                .map(|g| g.id)
+                .collect()
+        })
+    };
+    let before = group_ids(cx);
+    assert_eq!(before.len(), 2);
+
+    right_click(&second, cx, None);
+    run_command(&second, cx, MenuCommand::MovePane(Direction::Left));
+    cx.run_until_parked();
+    let after = group_ids(cx);
+    assert_eq!(after, [before[1], before[0]], "adjacent panes swapped");
+
+    ws.update_in(cx, |ws, window, cx| {
+        ws.open_window_menu(gpui::point(gpui::px(40.), gpui::px(8.)), window, cx);
+    });
+    let win_labels = ws
+        .update(cx, |ws, _| ws.menu_labels())
+        .expect("window menu");
+    assert!(
+        win_labels.contains(&t!("groups.split_move").into_owned()),
+        "{win_labels:?}"
+    );
+}
+
+#[gpui::test]
+fn folder_menu_splits_opens_in_neighbor_and_nests_peer_transfer(cx: &mut TestAppContext) {
+    use crate::workspace::groups::Direction;
+
+    let fs = FakeFs::new();
+    fs.insert_dir(r"C:\root", vec![dir("other"), dir("sub")]);
+    fs.insert_dir(r"C:\root\other", vec![file("o.txt", 1)]);
+    fs.insert_dir(r"C:\root\sub", vec![file("s.txt", 1)]);
+    let (ws, cx) = setup_workspace(cx, fs, r"C:\root");
+    let left = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &left, "load root", loaded(r"C:\root"));
+
+    right_click(&left, cx, Some(1));
+    let split_sub = format!("{} ›", t!("groups.split_move"));
+    let labels = menu_labels(&left, cx).expect("folder menu opens");
+    assert!(labels.contains(&split_sub), "{labels:?}");
+    run_command(&left, cx, MenuCommand::OpenFolderSplit(Direction::Right));
+    cx.run_until_parked();
+    let right = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &right, "load sub", loaded(r"C:\root\sub"));
+    let group_count = |cx: &mut VisualTestContext| {
+        ws.update(cx, |ws, cx| {
+            ws.session_snapshot(cx).groups.expect("split").groups.len()
+        })
+    };
+    assert_eq!(group_count(cx), 2);
+
+    ws.update_in(cx, |ws, window, cx| ws.activate(0, window, cx));
+    cx.update(|window, _| window.refresh());
+    cx.run_until_parked();
+
+    right_click(&left, cx, Some(0));
+    let top_labels = menu_labels(&left, cx).expect("folder menu opens");
+    assert!(
+        !top_labels.contains(&t!("menu.copy_to_other_pane").into_owned())
+            && !top_labels.contains(&t!("menu.move_to_other_pane").into_owned()),
+        "peer transfer consolidated into Split and move submenu: {top_labels:?}"
+    );
+    run_command(&left, cx, MenuCommand::OpenFolderInPane(Direction::Right));
+    cx.run_until_parked();
+    let opened = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &opened, "load other", loaded(r"C:\root\other"));
+    assert_eq!(
+        group_count(cx),
+        2,
+        "opened in existing right pane without adding a new group"
+    );
+}
