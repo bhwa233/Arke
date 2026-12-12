@@ -199,8 +199,32 @@ impl Explorer {
                 if let Some(pending) = self.pending.take_if(|p| p.generation == generation) {
                     let folder_view = pending.folder_view;
                     let kind = pending.kind;
+                    let search = match self.history_target(kind) {
+                        Some(Location::Search(visit)) => Some(visit.clone()),
+                        _ => None,
+                    };
                     let stepped = self.commit_navigation(pending, &path, sorted_by);
                     self.folder_view_on_commit(folder_view, cx);
+                    if let Some(visit) = search {
+                        let (terms, text) =
+                            arke_core::index_query::take_conditions(&visit.query, false);
+                        self.filter_terms = terms;
+                        self.filter_input
+                            .update(cx, |input, cx| input.replace_text(text, cx));
+                        self.query = visit.query;
+                        self.search.global = visit.global;
+                        self.search.within = visit.within;
+                        self.search.sort = visit.sort;
+                        self.set_view_mode(
+                            if visit.photos {
+                                super::ViewMode::Photos
+                            } else {
+                                super::ViewMode::Details
+                            },
+                            cx,
+                        );
+                        self.set_search_mode(true, cx);
+                    }
                     cx.emit(ExplorerEvent::Navigated {
                         path: path.clone(),
                         stepped,
@@ -575,7 +599,7 @@ impl Explorer {
         self.failed = None;
         let previous = self.model.as_ref().map(|m| m.path.clone());
         // Where the pane was: the page over it, else the folder.
-        let from = self.here();
+        let from = pending.search_from.or_else(|| self.here());
         let to = Location::Folder(path.to_path_buf());
         let stepped = pending.kind == NavKind::New
             && !pending.fresh

@@ -269,6 +269,18 @@ fn search_subfolders_and_open_location(cx: &mut TestAppContext) {
         assert!(v.query.is_empty());
         assert_eq!(selected_name(v).as_deref(), Some("report_gen.rs"));
     });
+    cx.simulate_keystrokes("alt-left");
+    wait_until(cx, &view, "back to narrowed results", |v| {
+        v.query == "report_g" && final_hits(v) == [r"src\deep\report_gen.rs"]
+    });
+    cx.simulate_keystrokes("alt-right");
+    wait_until(
+        cx,
+        &view,
+        "forward to location",
+        loaded(r"C:\proj\src\deep"),
+    );
+    assert!(!view.update(cx, |v, _| v.search.mode));
 }
 
 /// With a permanently hung subfolder, search still streams the results found so far and the UI

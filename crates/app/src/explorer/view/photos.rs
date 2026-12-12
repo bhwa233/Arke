@@ -56,7 +56,7 @@ type Rename = (
 impl Explorer {
     /// The photo wall: the timeline bar (when the list runs through time) over the wall itself.
     pub(super) fn photos_list(&mut self, focused: bool, cx: &mut Context<Self>) -> AnyElement {
-        let Some(list) = self.view() else {
+        let Some(list) = self.photo_entries() else {
             return div().flex_1().into_any_element();
         };
         // The list's width as last laid out, as the icons grid takes it.
@@ -68,7 +68,9 @@ impl Explorer {
         };
         let laid = self.photo_wall(&list, width);
         let first = laid.wall.first_at(self.photo_scroll_top()).unwrap_or(0);
-        if let Some(dir) = self.current_path().map(Path::to_path_buf) {
+        if !self.search.mode
+            && let Some(dir) = self.current_path().map(Path::to_path_buf)
+        {
             let allowed = self.media_ok(&dir, cx);
             self.photos.headers.want(
                 &dir,
@@ -196,7 +198,7 @@ impl Explorer {
         focused: bool,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
-        let Some(entries) = self.view() else {
+        let Some(entries) = self.photo_entries() else {
             return Vec::new();
         };
         let names: Vec<Arc<str>> = shown
@@ -233,10 +235,24 @@ impl Explorer {
             .filter_map(|(k, &ix)| {
                 let entry = entries.get(ix)?;
                 let cell = *laid.wall.cells.get(ix)?;
-                let is_selected = self.selection.contains(&entry.name);
+                let hit = self
+                    .search
+                    .mode
+                    .then(|| self.search.results.as_ref()?.hits.get(ix))
+                    .flatten();
+                let is_selected = hit.map_or_else(
+                    || self.selection.contains(&entry.name),
+                    |hit| self.hit_selected(ix, hit),
+                );
+                let entry = hit.map_or(entry, |hit| &hit.entry);
                 let state = TileState {
                     selected: is_selected,
-                    cursor: self.cursor == Some(ix) && !(single && is_selected),
+                    cursor: (if self.search.mode {
+                        self.search.cursor
+                    } else {
+                        self.cursor
+                    }) == Some(ix)
+                        && !(single && is_selected),
                     focused,
                     cut: cut.get(k).copied().unwrap_or(false),
                     exact: laid.exact.get(ix).copied().unwrap_or(false),
@@ -434,7 +450,9 @@ impl Explorer {
         ahead: &[usize],
         cx: &mut Context<Self>,
     ) -> Vec<Option<Arc<RenderImage>>> {
-        if let (Some(&lo), Some(&hi)) = (shown.first(), shown.last()) {
+        if !self.search.mode
+            && let (Some(&lo), Some(&hi)) = (shown.first(), shown.last())
+        {
             self.folder_sizes_shown(entries, lo..hi + 1, cx);
             self.cloud_items_shown(entries, lo..hi + 1, cx);
         }
@@ -442,22 +460,38 @@ impl Explorer {
             return vec![None; shown.len()];
         };
         // Elsewhere (network shares) only type icons: they read no file.
-        let allowed = self.media_ok(&dir, cx);
+        let allowed = !self.search.mode && self.media_ok(&dir, cx);
         let thumbnails = self.display.show_thumbnails;
         let scale = self.measured.ui_scale;
         let icon_px = crate::media::icon_source_px(f32::from(tile_icon(laid.wall.col_w)), scale);
-        let key_of = |entry: &Entry, ix: usize| -> Option<MediaKey> {
+        let mut key_of = |entry: &Entry, ix: usize| -> Option<MediaKey> {
             let cell = laid.wall.cells.get(ix)?;
             let px = thumbnails.then(|| arke_core::thumbs::source_size(cell.w.max(cell.h), scale));
-            let key = if allowed {
+            let key = if self.search.mode {
+                let results = self.search.results.as_ref()?;
+                let hit = results.hits.get(ix)?;
+                let path = results.root.join(&*hit.rel);
+                let parent = path.parent()?;
+                if self.media_ok(parent, cx) {
+                    MediaKey::sized(parent, &hit.entry, px)
+                } else {
+                    MediaKey::unread(parent, &hit.entry, thumbnails)
+                }
+            } else if allowed {
                 MediaKey::sized(&dir, entry, px)
             } else {
                 MediaKey::unread(&dir, entry, thumbnails)
             };
             key.map(|k| k.with_icon_px(icon_px))
         };
-        let key = |ix: usize| key_of(entries.get(ix)?, ix);
+        let mut key = |ix: usize| key_of(entries.get(ix)?, ix);
         let keys: Vec<Option<MediaKey>> = shown.iter().map(|&ix| key(ix)).collect();
+        let wanted: Vec<MediaKey> = keys
+            .iter()
+            .flatten()
+            .cloned()
+            .chain(ahead.iter().filter_map(|&ix| key(ix)))
+            .collect();
         // A picture renamed in place shows its old name's thumbnail until its own is loaded.
         let was: Vec<Option<MediaKey>> = {
             let renamed = self.photos.renamed.borrow();
@@ -469,12 +503,6 @@ impl Explorer {
                 })
                 .collect()
         };
-        let wanted: Vec<MediaKey> = keys
-            .iter()
-            .flatten()
-            .cloned()
-            .chain(ahead.iter().filter_map(|&ix| key(ix)))
-            .collect();
         let view = cx.entity_id();
         self.media.update(cx, |m, cx| m.want(view, wanted, cx));
         let media = self.media.read(cx);

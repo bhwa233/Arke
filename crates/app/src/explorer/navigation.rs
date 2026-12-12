@@ -207,6 +207,9 @@ impl Explorer {
         // index.
         crate::global_search::GlobalSearch::wake(&path, cx);
         // Before the request: the listing is sorted the way the target folder is shown.
+        let search_from = self
+            .search_location()
+            .or_else(|| self.pending.as_ref()?.search_from.clone());
         let folder_view = self.folder_view_on_navigate(&path, kind, cx);
         let generation = self.dir_service.navigate(
             path.clone(),
@@ -239,6 +242,7 @@ impl Explorer {
         }
         self.probe_disc(&path, cx);
         self.pending = Some(PendingNav {
+            search_from,
             generation,
             path,
             kind,
@@ -518,7 +522,7 @@ impl Explorer {
     }
 
     /// The location a Back, Forward or Jump goes to, if the history has it.
-    fn history_target(&self, kind: NavKind) -> Option<&Location> {
+    pub(super) fn history_target(&self, kind: NavKind) -> Option<&Location> {
         match kind {
             NavKind::Back => self.history.back_target(),
             NavKind::Forward => self.history.forward_target(),
@@ -536,6 +540,7 @@ impl Explorer {
             return false;
         };
         match target {
+            Location::Search(visit) => self.navigate(visit.folder, kind, cx),
             Location::Folder(path) => {
                 // The folder under the page or tag view is already shown, or still opening for
                 // the first time (a tab restored on Home): nothing to list, just uncover it.
@@ -586,9 +591,32 @@ impl Explorer {
         true
     }
 
+    fn search_location(&self) -> Option<Location> {
+        if !self.search.mode
+            || self.in_tag_view()
+            || self.page.is_some()
+            || self.nothing_to_search()
+        {
+            return None;
+        }
+        Some(Location::Search(Box::new(
+            arke_core::history::SearchVisit {
+                folder: self.current_path()?.to_path_buf(),
+                query: self.query.clone(),
+                global: self.search.global,
+                within: self.search.within.clone(),
+                sort: self.search.sort,
+                photos: self.view_mode == super::ViewMode::Photos,
+            },
+        )))
+    }
+
     /// Where the pane is for the history: the tag view or page over it, else its folder (`None`
     /// before the first folder is listed).
     pub(super) fn here(&self) -> Option<Location> {
+        if let Some(search) = self.search_location() {
+            return Some(search);
+        }
         if let Some(tv) = &self.tag_view {
             return Some(Location::Tag(tv.tag_id.clone()));
         }

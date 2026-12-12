@@ -813,6 +813,7 @@ pub(crate) enum PageClosed {
 }
 
 struct PendingNav {
+    search_from: Option<arke_core::Location>,
     generation: Gen,
     path: PathBuf,
     kind: NavKind,

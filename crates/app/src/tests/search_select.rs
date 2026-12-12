@@ -55,6 +55,37 @@ const BETA: &str = r"b\beta_x.txt";
 const DELTA: &str = r"b\deep\delta_x.txt";
 const GAMMA: &str = "gamma_x.txt";
 
+#[gpui::test]
+fn search_photo_wall_keeps_both_paths_and_returns_from_location(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    fs.insert_dir(r"C:\s", vec![dir("a"), dir("b")]);
+    fs.insert_dir(r"C:\s\a", vec![file("same.jpg", 1)]);
+    fs.insert_dir(r"C:\s\b", vec![file("same.jpg", 2)]);
+    let (view, cx) = search(cx, fs, Arc::default(), "same", 2);
+    cx.simulate_keystrokes("down ctrl-shift-9");
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("photo-wall").is_some());
+    for (ix, selector) in ["photo-0", "photo-1"].into_iter().enumerate() {
+        let pos = cx.debug_bounds(selector).unwrap().center();
+        cx.simulate_click(pos, Modifiers::none());
+        let expected = view.update(cx, |v, _| final_hits(v)[ix].clone());
+        assert_eq!(selected(&view, cx), [expected]);
+    }
+    cx.simulate_keystrokes("shift-enter");
+    wait_until(cx, &view, "location", |v| {
+        !v.search.mode && v.current_path() != Some(std::path::Path::new(r"C:\s"))
+    });
+    cx.simulate_keystrokes("alt-left");
+    wait_until(cx, &view, "restored results", |v| {
+        final_hits(v).len() == 2 && v.search.sort.is_some()
+    });
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("photo-wall").is_some());
+    cx.simulate_keystrokes("ctrl-shift-6");
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("photo-wall").is_none());
+}
+
 /// The same name in two folders, and one more hit: `docs\report.txt`, `notes\report.txt`,
 /// `report_top.txt`.
 fn same_names() -> Arc<FakeFs> {

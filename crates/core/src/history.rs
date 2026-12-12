@@ -33,12 +33,31 @@ pub enum NavPage {
     RecycleBin,
 }
 
-/// Where a pane can be, and so what back and forward step through: a folder, a tag view, or a
+/// A search is rerun on return so the history never owns stale hits.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SearchVisit {
+    /// Folder underneath the results.
+    pub folder: PathBuf,
+    /// Query including filter tokens.
+    pub query: String,
+    /// Search the computer index.
+    pub global: bool,
+    /// Optional narrower search root.
+    pub within: Option<PathBuf>,
+    /// Result order.
+    pub sort: Option<crate::SearchSort>,
+    /// Display the results as a photo wall.
+    pub photos: bool,
+}
+
+/// Where a pane can be, and so what back and forward step through: a folder, search, tag view, or a
 /// page over it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Location {
     /// A folder.
     Folder(PathBuf),
+    /// Search results over a folder.
+    Search(Box<SearchVisit>),
     /// A tag view (`Some(tag_id)` for one tag, `None` for all tagged items).
     Tag(Option<String>),
     /// A page shown over the tab.
@@ -50,7 +69,7 @@ impl Location {
     pub fn as_folder(&self) -> Option<&Path> {
         match self {
             Self::Folder(path) => Some(path),
-            Self::Tag(_) | Self::Page(_) => None,
+            Self::Search(_) | Self::Tag(_) | Self::Page(_) => None,
         }
     }
 }
@@ -122,6 +141,14 @@ impl History {
     /// it. For a folder that was renamed, so Back and Forward still lead to it.
     pub fn rebase(&mut self, mut moved: impl FnMut(&Path) -> Option<PathBuf>) {
         for location in self.back.iter_mut().chain(self.forward.iter_mut()) {
+            if let Location::Search(visit) = location {
+                if let Some(new) = moved(&visit.folder) {
+                    visit.folder = new;
+                }
+                if let Some(new) = visit.within.as_deref().and_then(&mut moved) {
+                    visit.within = Some(new);
+                }
+            }
             if let Location::Folder(path) = location
                 && let Some(new) = moved(path)
             {

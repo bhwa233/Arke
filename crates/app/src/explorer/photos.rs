@@ -209,10 +209,19 @@ impl Explorer {
         self.view_mode == ViewMode::Photos && !self.search.mode
     }
 
+    pub(super) fn photo_entries(&self) -> Option<Arc<Vec<Entry>>> {
+        if self.search.mode {
+            let results = self.search.results.as_ref()?;
+            let (hits, entries) = self.search.wall_entries.as_ref()?;
+            return (hits.as_ptr() == Arc::as_ptr(&results.hits)).then(|| Arc::clone(entries));
+        }
+        self.view()
+    }
+
     /// The wall as last laid out, if it was laid out for the list shown now.
     pub(crate) fn photo_laid(&self) -> Option<Rc<Laid>> {
         let laid = self.photos.laid.borrow().clone()?;
-        let list = self.view()?;
+        let list = self.photo_entries()?;
         Arc::ptr_eq(&laid.list, &list).then_some(laid)
     }
 
@@ -331,7 +340,11 @@ impl Explorer {
                 self.photos.renamed.borrow_mut().clear();
                 layout::masonry(&aspects, frame)
             });
-        let timeline = self.photo_timeline(list);
+        let timeline = if self.search.mode {
+            None
+        } else {
+            self.photo_timeline(list)
+        };
         let (run_labels, year_marks) = timeline.as_ref().map_or_else(Default::default, |t| {
             let labels = t.runs.iter().map(|r| r.period.label().into()).collect();
             let years = t
@@ -344,7 +357,8 @@ impl Explorer {
                 .collect();
             (labels, years)
         });
-        let sort_hint = timeline.is_none()
+        let sort_hint = !self.search.mode
+            && timeline.is_none()
             && list
                 .iter()
                 .filter(|e| matches!(file_kind(e), FileKind::Image | FileKind::Video))
@@ -623,6 +637,9 @@ impl Explorer {
     /// What is known of `entry`'s picture; for one just renamed in place, what its old name's
     /// header said until the new name's is read, so it keeps its shape and day meanwhile.
     fn photo_meta(&self, entry: &Entry) -> Option<arke_core::photo_meta::PhotoMeta> {
+        if self.search.mode {
+            return None;
+        }
         self.photos.headers.get(entry).or_else(|| {
             let renamed = self.photos.renamed.borrow();
             renamed

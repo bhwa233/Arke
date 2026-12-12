@@ -1423,6 +1423,27 @@ impl Explorer {
                         self.no_match_state(t!("list.no_match").into_owned(), None, cx)
                     }
                 }
+                Some(r) if self.view_mode == ViewMode::Photos && !r.hits.is_empty() => {
+                    if !self
+                        .search
+                        .wall_entries
+                        .as_ref()
+                        .is_some_and(|(hits, _)| hits.as_ptr() == Arc::as_ptr(&r.hits))
+                    {
+                        let entries = r
+                            .hits
+                            .iter()
+                            .map(|hit| {
+                                let mut entry = hit.entry.clone();
+                                entry.name = Arc::clone(&hit.rel);
+                                entry
+                            })
+                            .collect();
+                        self.search.wall_entries =
+                            Some((Arc::downgrade(&r.hits), Arc::new(entries)));
+                    }
+                    self.photos_list(focused, cx)
+                }
                 Some(_) => {
                     let list = uniform_list(
                         "search-results",

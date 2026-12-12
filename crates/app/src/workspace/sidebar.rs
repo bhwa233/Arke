@@ -840,6 +840,7 @@ pub(super) fn display_name(path: &Path) -> String {
 pub(super) fn location_name(loc: &arke_core::Location, cx: &App) -> String {
     match loc {
         arke_core::Location::Folder(path) => display_name(path),
+        arke_core::Location::Search(visit) => visit.query.clone().into(),
         arke_core::Location::Tag(tag_id) => {
             crate::explorer::tags_view::resolve_tag_header(tag_id.as_deref(), cx)
                 .0
