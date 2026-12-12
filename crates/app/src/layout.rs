@@ -915,7 +915,7 @@ mod tests {
         // others after the one before them in the built-in order.
         assert_eq!(
             keys(&order(Region::Sidebar, &s)),
-            ["home", "favorites", "this_pc", "tabs", "network"]
+            ["home", "favorites", "this_pc", "tabs", "network", "tags"]
         );
         // The pane bar's two segments are one stored list, each ordered by its own keys.
         let s = Settings {

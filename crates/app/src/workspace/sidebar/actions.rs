@@ -328,7 +328,7 @@ impl Workspace {
             | SidebarAction::SaveWorkspace
             | SidebarAction::MoreWorkspaces => self.open_workspaces(window, cx),
             SidebarAction::OpenWorkspace { name, .. } => {
-                self.open_saved_workspace(&name, cx);
+                self.open_workspace_in_place(&name, window, cx);
             }
             SidebarAction::OpenCommandPalette => {
                 self.open_command_palette(&super::super::OpenCommandPalette, window, cx);

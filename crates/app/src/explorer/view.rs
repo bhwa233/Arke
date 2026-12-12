@@ -55,11 +55,10 @@ pub(crate) fn active_outline() -> impl IntoElement {
     div()
         .debug_selector(|| "active-pane-outline".to_owned())
         .absolute()
-        .top_0()
-        .left_0()
-        .right_0()
-        .h(px(2.))
-        .bg(theme::signal())
+        .inset_0()
+        .rounded(theme::r_paper())
+        .border_1()
+        .border_color(theme::signal_line())
 }
 
 /// Split view: a faint wash of the accent over the active pane's paper, drawn under everything

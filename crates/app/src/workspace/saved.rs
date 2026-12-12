@@ -24,11 +24,12 @@ use gpui::{
 };
 use rust_i18n::t;
 
-use super::Workspace;
+use super::{Tab, Workspace};
 use crate::a11y::A11yExt as _;
 use crate::assets::Icon;
 use crate::explorer::Explorer;
 use crate::saved_workspaces::{SavedWorkspace, WorkspaceStore, clean_name};
+use crate::settings::SessionTab;
 use crate::text_input::{InputEvent, TextInput};
 use crate::theme;
 use crate::workspace::TooltipBelowExt as _;
@@ -528,6 +529,122 @@ impl Workspace {
         });
     }
 
+    pub(crate) fn open_workspace_in_place(
+        &mut self,
+        name: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let saved: Option<SavedWorkspace> = WorkspaceStore::global(cx)
+            .read(cx)
+            .workspaces()
+            .get(name)
+            .cloned();
+        let Some(saved) = saved.filter(|w| !w.tabs.is_empty()) else {
+            return;
+        };
+        if self.groups.layout.is_split() || saved.groups.is_some() {
+            self.open_saved_workspace(name, cx);
+            return;
+        }
+        let replaced: Vec<u64> = self
+            .tabs
+            .iter()
+            .filter(|t| !t.pinned)
+            .map(|t| t.id)
+            .collect();
+        let pinned: Vec<(u64, Vec<PathBuf>)> = self
+            .tabs
+            .iter()
+            .filter(|t| t.pinned)
+            .map(|t| (t.id, tab_paths(t, cx)))
+            .collect();
+        let mut active = None;
+        let mut first = None;
+        let mut opened = Vec::with_capacity(saved.tabs.len());
+        for (ix, tab) in saved.tabs.iter().enumerate() {
+            // The same folders in another spelling (`C:\Work` and `c:\work\`) are the same tab.
+            let already = tab
+                .pinned
+                .then(|| {
+                    pinned.iter().find(|(_, p)| {
+                        p.len() == tab.panes.len()
+                            && p.iter()
+                                .zip(&tab.panes)
+                                .all(|(a, b)| crate::explorer::same_folder(a, b))
+                    })
+                })
+                .flatten();
+            let id = match already {
+                Some((id, _)) => *id,
+                None => match self.open_saved_tab(tab, window, cx) {
+                    Some(id) => id,
+                    None => continue,
+                },
+            };
+            first.get_or_insert(id);
+            opened.push(id);
+            if ix == saved.active {
+                active = Some(id);
+            }
+        }
+        // Close the replaced tabs from the back so indices stay valid.
+        for ix in (0..self.tabs.len()).rev() {
+            if replaced.contains(&self.tabs[ix].id) {
+                self.remember_closed(ix, cx);
+                self.tabs.remove(ix);
+            }
+        }
+        self.keep_pins_first();
+        self.saved.shown = (!opened.is_empty()).then(|| ShownWorkspace {
+            name: saved.name.clone(),
+            tabs: opened,
+        });
+        let active = active.or(first);
+        self.active = self
+            .tabs
+            .iter()
+            .position(|t| Some(t.id) == active)
+            .unwrap_or(0);
+        self.focus_active(window, cx);
+        cx.notify();
+    }
+
+    /// Opens one saved tab at the end; returns its id.
+    fn open_saved_tab(
+        &mut self,
+        saved: &SessionTab,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<u64> {
+        let first = saved.panes.first()?.clone();
+        let at = self.tabs.len();
+        let ix = self.insert_tab(first, at, false, window, cx);
+        if let Some(second) = saved.panes.get(1) {
+            self.split(ix, second.clone(), window, cx);
+        }
+        let tab = self.tabs.get_mut(ix)?;
+        if tab.is_split() {
+            tab.active_pane = saved.active_pane.min(1);
+            tab.ratio = saved.ratio.clamp(0.2, 0.8);
+            tab.synced = saved.synced;
+        }
+        tab.pinned = saved.pinned;
+        tab.name = saved.name.clone().filter(|_| saved.pinned);
+        // The folders that were expanded in each side's list open again once it is listed (#760).
+        for (pane, (path, names)) in tab
+            .panes
+            .iter()
+            .zip(saved.panes.iter().zip(&saved.expanded))
+        {
+            if !names.is_empty() {
+                pane.view
+                    .update(cx, |e, _| e.restore_expanded(path.clone(), names));
+            }
+        }
+        Some(tab.id)
+    }
+
     /// Opens the saved workspace `name` in a new window, leaving this window's tabs and layout
     /// untouched.
     pub(crate) fn open_saved_workspace(&self, name: &str, cx: &mut Context<Self>) {
@@ -643,6 +760,13 @@ fn session_from_saved(saved: SavedWorkspace) -> Option<(PathBuf, crate::settings
 
 /// `base` followed by `names`, each matched case-insensitively against the folders actually
 /// there (so the path keeps the other side's own spelling). `None` if one is missing.
+fn tab_paths(tab: &Tab, cx: &App) -> Vec<PathBuf> {
+    tab.panes
+        .iter()
+        .filter_map(|p| p.view.read(cx).display_path().map(Path::to_path_buf))
+        .collect()
+}
+
 fn find_subfolder(
     fs: &dyn arke_core::Fs,
     base: &Path,

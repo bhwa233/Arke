@@ -486,6 +486,7 @@ fn an_empty_sidebar_goes_and_comes_back_to_edit(cx: &mut TestAppContext) {
             SidebarSection::Shelf,
             SidebarSection::ThisPc,
             SidebarSection::Network,
+            SidebarSection::Tags,
         ] {
             st.set_hidden(section, true);
         }

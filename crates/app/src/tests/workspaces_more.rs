@@ -183,7 +183,7 @@ fn a_workspace_brings_back_the_expanded_folders(cx: &mut TestAppContext) {
     ws.update_in(cx, |ws, window, cx| ws.close_tab(0, window, cx));
     cx.run_until_parked();
     ws.update_in(cx, |ws, window, cx| {
-        ws.open_saved_workspace("Tree", cx);
+        ws.open_workspace_in_place("Tree", window, cx);
     });
     let view = ws.update(cx, |ws, _| ws.active_view().clone());
     wait_until(cx, &view, "the expanded folders back", |v| {
@@ -240,7 +240,7 @@ fn expanded_folders_that_cannot_come_back_are_dropped(cx: &mut TestAppContext) {
         });
     });
     ws.update_in(cx, |ws, window, cx| {
-        ws.open_saved_workspace("Partly", cx);
+        ws.open_workspace_in_place("Partly", window, cx);
     });
     let view = ws.update(cx, |ws, _| ws.active_view().clone());
     wait_until(cx, &view, "beta expanded", |v| {

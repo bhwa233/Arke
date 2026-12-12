@@ -717,8 +717,8 @@ fn the_headings_open_the_sections_menu_with_the_tabs_on_top(cx: &mut TestAppCont
     let hide = hide_label("sidebar.network");
     let at = bounds(cx, "network-header").center();
     right_click(cx, at);
-    // The last of the sections without the tabs: it only moves up.
-    assert_eq!(menu(&ws, cx), Some(heading_menu(&hide, true, false)));
+    // Tags follows Network even when the tabs are on top.
+    assert_eq!(menu(&ws, cx), Some(heading_menu(&hide, true, true)));
     pick(&ws, cx, &hide);
     assert_eq!(current(cx).hidden_sections, vec![SidebarSection::Network]);
     assert!(!drawn(cx, "network-header"));
