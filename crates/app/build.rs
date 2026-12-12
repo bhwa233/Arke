@@ -309,7 +309,7 @@ fn main() {
             .lines()
             .filter_map(|line| line.split_once('='))
             .find(|(key, _)| key.trim() == "repo")
-            .expect("missing repo in release.toml")
+            .unwrap_or_else(|| panic!("missing repo in release.toml"))
             .1
             .trim()
             .trim_matches('"')
