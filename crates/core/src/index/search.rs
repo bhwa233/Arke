@@ -126,7 +126,7 @@ impl Index {
         let exact = ExactMatch::of(dir_part, name_part, query.names);
         // With a folder condition, keep more candidates and filter by path afterwards.
         let keep = if dir_part.is_some() {
-            s.limit * 20
+            s.limit.saturating_mul(20)
         } else {
             s.limit
         };

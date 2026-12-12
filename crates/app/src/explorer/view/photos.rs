@@ -87,6 +87,7 @@ impl Explorer {
             "photo-wall",
             count,
             cx.processor(move |this, range: Range<usize>, window, cx| {
+                this.prefetch_computer(&range, count, cx);
                 this.photo_bands(range, focused, window, cx)
             }),
         )

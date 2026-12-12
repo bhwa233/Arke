@@ -48,6 +48,8 @@ pub struct SearchVisit {
     pub sort: Option<crate::SearchSort>,
     /// Display the results as a photo wall.
     pub photos: bool,
+    /// Loaded results and vertical scroll offset for an indexed search.
+    pub progress: Option<(usize, i32)>,
 }
 
 /// Where a pane can be, and so what back and forward step through: a folder, search, tag view, or a

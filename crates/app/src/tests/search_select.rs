@@ -8,6 +8,43 @@ use gpui::{Modifiers, MouseButton, point, px};
 use super::*;
 use crate::shelf::ShelfStore;
 
+#[gpui::test]
+fn indexed_pages_keep_order_and_exclude_removed_hits(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    fs.insert_dir(
+        r"C:\s",
+        (0..2101)
+            .map(|i| file(&format!("photo{i:04}.jpg"), 1))
+            .collect(),
+    );
+    let (view, cx) = search(cx, fs, Arc::default(), "photo", 2101);
+    view.update(cx, |v, cx| {
+        let all = v.search.results.take().unwrap();
+        v.show_computer_page(all, 1000);
+        cx.notify();
+    });
+    cx.simulate_keystrokes("ctrl-shift-9");
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("photo-wall").is_some());
+    view.update(cx, |v, cx| {
+        assert_eq!(final_hits(v).len(), 1000);
+        v.photo_scroll_to_index(999, gpui::ScrollStrategy::Nearest);
+        cx.notify();
+    });
+    cx.run_until_parked();
+    view.update(cx, |v, cx| {
+        assert_eq!(final_hits(v).len(), 2000);
+        v.forget_search_hits(&[r"C:\s\photo2099.jpg".into()], cx);
+        v.prefetch_computer(&(1980..2000), 2000, cx);
+    });
+    cx.run_until_parked();
+    view.update(cx, |v, _| {
+        let hits = final_hits(v);
+        assert_eq!(hits.len(), 2100);
+        assert!(hits.windows(2).all(|pair| pair[0] < pair[1]));
+    });
+}
+
 /// Opens `C:\s` on `fs`, searches its subfolders for `query` and waits for `count` hits, then
 /// sorts them by name so they are in a known order.
 fn search<'a>(

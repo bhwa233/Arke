@@ -208,6 +208,10 @@ impl Explorer {
             .search
             .cursor
             .and_then(|ix| results.hits.get(ix).cloned());
+        let loaded = results.hits.len();
+        if let Some(all) = self.pc_query.snapshot.take() {
+            *results = all;
+        }
         let relevance = self
             .search
             .relevance
@@ -220,9 +224,12 @@ impl Explorer {
             }
             None => results.hits = relevance,
         }
-        if let Some(hit) = at
-            && let Some(ix) = results.hits.iter().position(|h| Arc::ptr_eq(h, &hit))
-        {
+        let target = at.and_then(|hit| results.hits.iter().position(|h| Arc::ptr_eq(h, &hit)));
+        if loaded < results.hits.len() {
+            let all = results.clone();
+            self.show_computer_page(all, loaded.max(target.map_or(0, |ix| ix + 1)));
+        }
+        if let Some(ix) = target {
             self.search.cursor = Some(ix);
             let row = self.search_row_of(ix);
             self.search
@@ -278,6 +285,10 @@ impl Explorer {
             return;
         }
         self.search.gone.extend(removed.iter().cloned());
+        if let Some(all) = self.pc_query.snapshot.take() {
+            let remaining = self.without_gone(all);
+            self.pc_query.snapshot = Some(remaining);
+        }
         if let Some(results) = self.search.results.take() {
             let results = self.without_gone(results);
             // The relevance order loses them too.

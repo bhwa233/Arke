@@ -607,6 +607,18 @@ impl Explorer {
                 within: self.search.within.clone(),
                 sort: self.search.sort,
                 photos: self.view_mode == super::ViewMode::Photos,
+                progress: self.search.global.then(|| {
+                    let scroll = if self.view_mode == super::ViewMode::Photos {
+                        &self.scroll
+                    } else {
+                        &self.search.scroll
+                    };
+                    let y = f32::from(scroll.0.borrow().base_handle.offset().y);
+                    (
+                        self.search.results.as_ref().map_or(0, |r| r.hits.len()),
+                        y.round() as i32,
+                    )
+                }),
             },
         )))
     }

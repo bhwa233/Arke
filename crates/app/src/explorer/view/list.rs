@@ -1449,6 +1449,7 @@ impl Explorer {
                         "search-results",
                         self.search_row_count(),
                         cx.processor(move |this, range: Range<usize>, _window, cx| {
+                            this.prefetch_computer(&range, this.search_row_count(), cx);
                             this.render_search_rows(range, focused, cx)
                         }),
                     )

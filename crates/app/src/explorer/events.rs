@@ -224,6 +224,7 @@ impl Explorer {
                             cx,
                         );
                         self.set_search_mode(true, cx);
+                        self.pc_query.restore = visit.progress;
                     }
                     cx.emit(ExplorerEvent::Navigated {
                         path: path.clone(),

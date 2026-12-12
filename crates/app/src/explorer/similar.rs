@@ -300,8 +300,16 @@ impl Explorer {
                 self.similar.open = None;
                 self.drop_similar_hits();
                 if self.search.global {
-                    // A query in flight would bring them back.
+                    let snapshot = self.pc_query.snapshot.take();
                     self.pc_query.cancel();
+                    if let Some(mut all) = snapshot {
+                        let exact = all.hits.len() - all.similar;
+                        all.hits = Arc::new(all.hits[..exact].to_vec());
+                        all.similar = 0;
+                        all.matched = u32::try_from(exact).unwrap_or(u32::MAX);
+                        let loaded = self.search.results.as_ref().map_or(0, |r| r.hits.len());
+                        self.show_computer_page(all, loaded);
+                    }
                 } else if self.search.root.is_some() {
                     self.search.service.set_parsed(self.search_query());
                 }

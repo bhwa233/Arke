@@ -213,8 +213,8 @@ pub(super) fn panel_heading(
         .children(trailing)
 }
 
-/// Max "this PC" results (top matches by score).
-const MAX_COMPUTER_HITS: usize = 1_000;
+/// Keep the previous initial result count, then reveal more as the viewport advances.
+const COMPUTER_PAGE: usize = 1_000;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -295,6 +295,8 @@ fn to_results(found: Found, generation: arke_core::service::Gen) -> SearchResult
 /// task waiting for it, the index size at the last query and the watch on the index. Only this
 /// module reads or changes it; others cancel the query in flight.
 pub(super) struct PcQuery {
+    pub(super) snapshot: Option<SearchResults>,
+    pub(super) restore: Option<(usize, i32)>,
     serial: u64,
     task: Option<gpui::Task<()>>,
     count: Option<usize>,
@@ -305,6 +307,8 @@ impl PcQuery {
     pub(super) const fn new() -> Self {
         Self {
             serial: 0,
+            snapshot: None,
+            restore: None,
             task: None,
             count: None,
             watch: None,
@@ -313,6 +317,8 @@ impl PcQuery {
 
     /// Drops the query in flight, so its results never land.
     pub(super) fn cancel(&mut self) {
+        self.snapshot = None;
+        self.restore = None;
         self.serial += 1;
         self.task = None;
     }
@@ -378,7 +384,7 @@ impl Explorer {
             self.search.results = None;
             self.search.cursor = None;
             self.reset_search_pick();
-            self.pc_query.task = None;
+            self.pc_query.cancel();
         }
         self.search.global = global;
         if scope == Scope::Here {
@@ -697,6 +703,7 @@ impl Explorer {
     /// or scope changed meanwhile). Old results stay until then to avoid flicker.
     pub(crate) fn run_global(&mut self, cx: &mut Context<Self>) {
         self.watch_global(cx);
+        self.pc_query.snapshot = None;
         self.pc_query.serial += 1;
         let serial = self.pc_query.serial;
         // The index has names only: `content:` is left out (the result area says so).
@@ -708,7 +715,7 @@ impl Explorer {
                 None
             } else {
                 // Similar names (#396) only once asked for, or when none match as typed.
-                g.search(query.clone(), MAX_COMPUTER_HITS, self.similar_opened(), cx)
+                g.search(query.clone(), usize::MAX, self.similar_opened(), cx)
             }
         });
         let Some(search) = search else {
@@ -719,19 +726,74 @@ impl Explorer {
             cx.notify();
             return;
         };
+        let generation = self.search.service.current_gen();
+        let snapshot = cx
+            .background_executor()
+            .spawn(async move { to_results(search.await, generation) });
         self.pc_query.task = Some(cx.spawn(async move |this, cx| {
-            let found = search.await;
+            let found = snapshot.await;
             let _ = this.update(cx, |this, cx| {
                 if this.pc_query.serial != serial || this.active_scope() != Scope::Computer {
                     return;
                 }
-                let results =
-                    this.without_gone(to_results(found, this.search.service.current_gen()));
+                let results = this.without_gone(found);
                 let results = this.arrange_results(results);
-                this.show_search_results(results);
+                let restore = this.pc_query.restore.take();
+                this.show_computer_page(results, restore.map_or(0, |p| p.0).max(COMPUTER_PAGE));
+                if let Some((_, y)) = restore {
+                    let scroll = if this.view_mode == super::ViewMode::Photos {
+                        &this.scroll
+                    } else {
+                        &this.search.scroll
+                    };
+                    let handle = &scroll.0.borrow().base_handle;
+                    handle.set_offset(gpui::point(handle.offset().x, gpui::px(y as f32)));
+                }
                 cx.notify();
             });
         }));
+    }
+
+    pub(crate) fn show_computer_page(&mut self, mut results: SearchResults, count: usize) {
+        self.pc_query.snapshot = (results.hits.len() > count).then(|| results.clone());
+        if results.hits.len() > count {
+            let exact = results.hits.len() - results.similar;
+            results.hits = Arc::new(results.hits[..count].to_vec());
+            results.similar = count.saturating_sub(exact);
+        }
+        self.show_search_results(results);
+    }
+
+    pub(crate) fn prefetch_computer(
+        &mut self,
+        range: &std::ops::Range<usize>,
+        rows: usize,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.search.mode || range.end + range.len() < rows || self.pc_query.snapshot.is_none() {
+            return;
+        }
+        // Finish drawing the current virtual list before changing its row count.
+        let serial = self.pc_query.serial;
+        let Some(loaded) = self.search.results.as_ref().map(|r| r.hits.len()) else {
+            return;
+        };
+        let view = cx.weak_entity();
+        cx.defer(move |cx| {
+            let _ = view.update(cx, |this, cx| {
+                if this.pc_query.serial == serial
+                    && this
+                        .search
+                        .results
+                        .as_ref()
+                        .is_some_and(|r| r.hits.len() == loaded)
+                    && let Some(results) = this.pc_query.snapshot.take()
+                {
+                    this.show_computer_page(results, loaded + COMPUTER_PAGE);
+                    cx.notify();
+                }
+            });
+        });
     }
 
     /// Subscribe to index status on first use of "this PC": requery when built or refreshed, redraw
@@ -763,16 +825,15 @@ impl Explorer {
     pub(super) fn computer_info(&self, cx: &App) -> Vec<String> {
         let mut parts = Vec::new();
         if let Some(r) = &self.search.results {
-            // The index returns only the top matches, so the total is unknown. Exact and similar
-            // matches are capped apart.
-            let exact = r.hits.len() - r.similar;
-            parts.push(
-                if exact >= MAX_COMPUTER_HITS || r.similar >= MAX_COMPUTER_HITS {
-                    t!("scope.top_hits", count = format_count(MAX_COMPUTER_HITS)).into_owned()
-                } else {
-                    tn!("info.matched", r.hits.len()).into_owned()
-                },
-            );
+            if let Some(all) = &self.pc_query.snapshot {
+                parts.push(format!(
+                    "{} / {}",
+                    format_count(r.hits.len()),
+                    tn!("info.matched", all.hits.len())
+                ));
+            } else {
+                parts.push(tn!("info.matched", r.hits.len()).into_owned());
+            }
         }
         if let Some(status) = index_status_text(cx) {
             parts.push(status);
