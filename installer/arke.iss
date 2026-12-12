@@ -52,8 +52,8 @@
 [Setup]
 AppId={{3593FF9D-559F-4CAF-98F5-21A310C846D4}
 AppName=Arke
-AppVersion={#AppVersion}
-AppVerName=Arke {#AppVersion}
+AppVersion=v{#AppVersion}
+AppVerName=Arke v{#AppVersion}
 AppPublisher=Arke contributors
 AppPublisherURL=https://github.com/Koimsurai/Arke
 AppSupportURL=https://github.com/Koimsurai/Arke/issues

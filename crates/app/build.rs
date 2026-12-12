@@ -298,7 +298,19 @@ fn main() {
     }
     let manifest = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap_or_default());
     let version = env_or("ARKE_VERSION", || {
-        std::env::var("CARGO_PKG_VERSION").unwrap_or_default()
+        let version = std::env::var("CARGO_PKG_VERSION").unwrap();
+        let year = env!("CARGO_PKG_VERSION_MAJOR");
+        if year.len() == 4 {
+            let md = env!("CARGO_PKG_VERSION_MINOR").parse::<u32>().unwrap();
+            format!(
+                "{year}.{}.{}.{}",
+                md / 100,
+                md % 100,
+                env!("CARGO_PKG_VERSION_PATCH")
+            )
+        } else {
+            version
+        }
     });
     let channel = env_or("ARKE_CHANNEL", || "dev".into());
     let commit = env_or("ARKE_COMMIT", git_commit);

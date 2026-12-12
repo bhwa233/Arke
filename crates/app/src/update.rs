@@ -35,6 +35,7 @@ pub(crate) const AFTER_UPDATE_ARG: &str = "--after-update";
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Version {
     core: (u64, u64, u64),
+    serial: Option<u64>,
     pre: Vec<String>,
 }
 
@@ -51,8 +52,13 @@ impl Version {
         else {
             return None;
         };
+        let serial = parts.next().transpose().ok()?;
+        if parts.next().is_some() {
+            return None;
+        }
         Some(Self {
             core: (a, b, c),
+            serial,
             pre,
         })
     }
@@ -75,29 +81,31 @@ impl PartialOrd for Version {
 
 impl Ord for Version {
     fn cmp(&self, other: &Self) -> Ordering {
-        self.core.cmp(&other.core).then_with(|| {
-            // No pre-release tag ranks higher; otherwise compare segment by segment (numbers
-            // numerically).
-            match (self.pre.is_empty(), other.pre.is_empty()) {
-                (true, true) => Ordering::Equal,
-                (true, false) => Ordering::Greater,
-                (false, true) => Ordering::Less,
-                (false, false) => {
-                    for (a, b) in self.pre.iter().zip(&other.pre) {
-                        let order = match (a.parse::<u64>(), b.parse::<u64>()) {
-                            (Ok(x), Ok(y)) => x.cmp(&y),
-                            (Ok(_), Err(_)) => Ordering::Less,
-                            (Err(_), Ok(_)) => Ordering::Greater,
-                            (Err(_), Err(_)) => a.cmp(b),
-                        };
-                        if order != Ordering::Equal {
-                            return order;
+        (self.core, self.serial)
+            .cmp(&(other.core, other.serial))
+            .then_with(|| {
+                // No pre-release tag ranks higher; otherwise compare segment by segment (numbers
+                // numerically).
+                match (self.pre.is_empty(), other.pre.is_empty()) {
+                    (true, true) => Ordering::Equal,
+                    (true, false) => Ordering::Greater,
+                    (false, true) => Ordering::Less,
+                    (false, false) => {
+                        for (a, b) in self.pre.iter().zip(&other.pre) {
+                            let order = match (a.parse::<u64>(), b.parse::<u64>()) {
+                                (Ok(x), Ok(y)) => x.cmp(&y),
+                                (Ok(_), Err(_)) => Ordering::Less,
+                                (Err(_), Ok(_)) => Ordering::Greater,
+                                (Err(_), Err(_)) => a.cmp(b),
+                            };
+                            if order != Ordering::Equal {
+                                return order;
+                            }
                         }
+                        self.pre.len().cmp(&other.pre.len())
                     }
-                    self.pre.len().cmp(&other.pre.len())
                 }
-            }
-        })
+            })
     }
 }
 
@@ -1520,7 +1528,10 @@ pub(crate) fn ahead_of_stable(channel: Channel, current: &str) -> Option<String>
         return None;
     }
     let (a, b, c) = version.core;
-    Some(format!("{a}.{b}.{c}"))
+    Some(match version.serial {
+        Some(n) => format!("{a}.{b}.{c}.{n}"),
+        None => format!("{a}.{b}.{c}"),
+    })
 }
 
 /// Least time between two automatic checks. A release can follow another within hours (0.10.0
@@ -1623,6 +1634,13 @@ mod tests {
         );
         assert_eq!(pm(r"C:\Users\me\Downloads\arke.exe", &[r"D:\Tools"]), None);
         assert_eq!(pm(r"D:\Tools-old\apps\arke.exe", &[r"D:\Tools"]), None);
+    }
+
+    #[test]
+    fn calendar_versions_compare_daily_serials() {
+        assert!(v("v2026.12.12.1") > v("0.13.3"));
+        assert!(v("2026.12.12.10") > v("2026.12.12.9"));
+        assert!(v("2027.1.1.1") > v("2026.12.31.10"));
     }
 
     fn v(s: &str) -> Version {

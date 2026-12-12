@@ -334,7 +334,8 @@ fn today() -> String {
     let secs = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_secs());
-    let days = i64::try_from(secs / 86_400).unwrap_or(0);
+    // Stable releases roll over at midnight in Beijing (UTC+8).
+    let days = i64::try_from((secs + 8 * 3600) / 86_400).unwrap();
     let (y, m, d) = civil(days);
     format!("{y:04}{m:02}{d:02}")
 }
@@ -499,7 +500,7 @@ fn release_version(channel: &str, args: &[String]) -> Result<String> {
                 "{} unused changesets: run cargo xtask version before a stable release",
                 changes.len()
             );
-            Ok(fmt_triple(current_version()?))
+            Ok(public_version(current_version()?))
         }
         "rc" => {
             let next = fmt_triple(next_version(&changes)?);
@@ -690,6 +691,50 @@ fn pending_bump(changes: &[Change]) -> Bump {
         .unwrap_or(Bump::Patch)
 }
 
+fn public_version((year, md, serial): (u64, u64, u64)) -> String {
+    if year < 1000 {
+        return fmt_triple((year, md, serial));
+    }
+    format!("{year}.{}.{}.{serial}", md / 100, md % 100)
+}
+
+fn next_calendar(date: &str, tags: &str) -> Result<(u64, u64, u64)> {
+    let year = date[..4].parse()?;
+    let md = date[4..].parse::<u64>()?;
+    let prefix = format!("refs/tags/v{year}.{}.{}.", md / 100, md % 100);
+    let last = tags
+        .lines()
+        .filter_map(|line| {
+            line.split_once('\t')?
+                .1
+                .strip_prefix(&prefix)?
+                .parse::<u64>()
+                .ok()
+        })
+        .max()
+        .unwrap_or(0);
+    // Windows version resources store each component in a WORD.
+    ensure!(
+        last < u64::from(u16::MAX),
+        "daily Windows version field exhausted"
+    );
+    Ok((year, md, last + 1))
+}
+
+#[test]
+fn calendar_counts_remote_stable_tags_numerically() {
+    let tags =
+        "a\trefs/tags/v2026.12.12.10\nb\trefs/tags/v2026.12.12.9\nc\trefs/tags/v2026.12.12.11-rc.1";
+    assert_eq!(
+        public_version(next_calendar("20261212", tags).unwrap()),
+        "2026.12.12.11"
+    );
+    assert_eq!(
+        public_version(next_calendar("20270101", tags).unwrap()),
+        "2027.1.1.1"
+    );
+}
+
 fn cmd_version() -> Result<()> {
     let changes = changesets();
     ensure!(
@@ -710,8 +755,16 @@ fn cmd_version() -> Result<()> {
         problems.join("\n  ")
     );
     let current = fmt_triple(current_version()?);
-    let next = fmt_triple(next_version(&changes)?);
-    write_version(&root(), &changes, &current, &next, &today())?;
+    let date = today();
+    let tags = git(&["ls-remote", "--tags", "--refs", "origin", "v*.*.*.*"])
+        .context("could not read origin release tags")?;
+    let calendar = next_calendar(&date, &tags)?;
+    ensure!(
+        calendar > current_version()?,
+        "release already prepared or date behind current version"
+    );
+    let next = public_version(calendar);
+    write_version(&root(), &changes, &current, &fmt_triple(calendar), &date)?;
     println!(
         "{current} -> {next}: updated Cargo.toml and the changelogs, used {} changesets",
         changes.len()
@@ -742,6 +795,7 @@ fn write_version(
     )
     .with_context(|| format!("writing {}", path.display()))?;
     // The changelogs: newest version on top.
+    let next = public_version(parse_triple(next)?);
     for lang in LANGS {
         let entry = format!(
             "## {next} ({}-{}-{})\n\n{}\n\n",
@@ -1428,7 +1482,7 @@ fn cmd_publish(args: &[String]) -> Result<()> {
     uploads.push((root().join("dist").join(LICENSES), LICENSES.to_owned()));
     let body = serde_json::json!({
         "tag_name": format!("v{version}"),
-        "name": format!("Arke {version}"),
+        "name": format!("Arke v{version}"),
         "body": release_page(&repo, &version, &packaged, &notes),
         "prerelease": channel != "stable",
     });

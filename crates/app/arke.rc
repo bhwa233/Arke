@@ -16,11 +16,11 @@ BEGIN
     BEGIN
       VALUE "CompanyName", "Arke contributors"
       VALUE "FileDescription", "Arke"
-      VALUE "FileVersion", "@VERSION@"
+      VALUE "FileVersion", "v@VERSION@"
       VALUE "InternalName", "arke"
       VALUE "OriginalFilename", "arke.exe"
       VALUE "ProductName", "Arke"
-      VALUE "ProductVersion", "@VERSION@"
+      VALUE "ProductVersion", "v@VERSION@"
     END
   END
   BLOCK "VarFileInfo"

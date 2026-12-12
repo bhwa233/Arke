@@ -71,7 +71,7 @@ pub(crate) fn built_channel() -> Option<Channel> {
 /// One line for the About page: `0.2.0-rc.1 · RC · 1a2b3c4d` (dev builds say so instead).
 pub(crate) fn describe() -> String {
     let channel = built_channel().map_or_else(|| rust_i18n::t!("channel.dev"), Channel::label);
-    let mut parts = vec![VERSION.to_string(), channel.into_owned()];
+    let mut parts = vec![format!("v{VERSION}"), channel.into_owned()];
     if !COMMIT.is_empty() {
         parts.push(COMMIT.to_string());
     }

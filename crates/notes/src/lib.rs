@@ -563,7 +563,18 @@ pub fn triple(version: &str) -> Option<((u64, u64, u64), bool)> {
     };
     let mut parts = base.trim().split('.').map(|p| p.parse::<u64>().ok());
     let t = (parts.next()??, parts.next()??, parts.next()??);
-    parts.next().is_none().then_some((t, !pre))
+    match parts.next() {
+        None => Some((t, !pre)),
+        Some(Some(n))
+            if t.0 >= 1000
+                && (1..=12).contains(&t.1)
+                && (1..=31).contains(&t.2)
+                && parts.next().is_none() =>
+        {
+            Some(((t.0, t.1 * 100 + t.2, n), !pre))
+        }
+        _ => None,
+    }
 }
 
 #[cfg(test)]

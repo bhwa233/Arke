@@ -625,7 +625,7 @@ mod tests {
 
     #[test]
     fn the_built_in_notes_cover_this_version_in_every_language() {
-        let version = env!("CARGO_PKG_VERSION");
+        let version = env!("ARKE_VERSION");
         for lang in notes::LANGS {
             let all = releases(lang);
             assert!(
