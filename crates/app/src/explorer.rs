@@ -60,6 +60,7 @@ mod path_bar;
 mod path_edit;
 pub(crate) mod photos;
 mod preview;
+pub(crate) use preview::{SVG_MAX_SOURCE, svg_thumbnail};
 mod refresh_flash;
 #[cfg(test)]
 pub(crate) use refresh_flash::TINT as REFRESH_TINT;

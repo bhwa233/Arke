@@ -4,6 +4,23 @@
 use gpui::{Modifiers, MouseButton, point, px};
 
 use super::*;
+
+#[gpui::test]
+fn svg_thumbnail_preserves_color_transparency_and_aspect(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    let path = Path::new(r"C:\art\sample.SVG");
+    let bytes = br#"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="20"><rect width="5" height="20" fill="red"/></svg>"#;
+    fs.insert_dir(r"C:\art", vec![file("sample.SVG", bytes.len() as u64)]);
+    fs.set_content(path, bytes.to_vec());
+    let entry = file("sample.SVG", bytes.len() as u64);
+    assert!(crate::media::MediaKey::at(path.to_path_buf(), &entry, Some(96)).is_some());
+    let renderer = cx.update(|cx| cx.svg_renderer());
+    let thumb =
+        crate::explorer::svg_thumbnail(fs.as_ref(), &renderer, path, entry.size, 96).unwrap();
+    assert_eq!((thumb.width, thumb.height), (48, 96));
+    assert_eq!(&thumb.rgba[..4], &[255, 0, 0, 255]);
+    assert_eq!(thumb.rgba[47 * 4 + 3], 0);
+}
 use crate::explorer::PreviewBody;
 use crate::settings::SettingsStore;
 

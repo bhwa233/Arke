@@ -340,6 +340,20 @@ impl MediaKey {
         if entry.is_dir_like() {
             return Self::folder_icon(path, entry, thumbnail_px);
         }
+        if let Some(px) = thumbnail_px
+            && entry.kind == arke_core::EntryKind::File
+            && entry.extension().eq_ignore_ascii_case("svg")
+            && !entry.is_cloud_placeholder()
+            && (1..=crate::explorer::SVG_MAX_SOURCE).contains(&entry.size)
+        {
+            return Some(Self {
+                path,
+                modified: entry.modified,
+                size: entry.size,
+                kind: MediaKind::Thumbnail,
+                px,
+            });
+        }
         // A design file's own thumbnail (#365), until it turns out to have none: then its type's
         // icon, below. Without thumbnails (Details) that icon at once.
         if let Some(px) = thumbnail_px
@@ -1006,6 +1020,7 @@ impl MediaStore {
         let (tx, rx) = flume::unbounded::<MediaEvent>();
         let turns = Arc::new(DiskTurns::new(drive_seeks));
         let thumbs = {
+            let svg = cx.svg_renderer();
             let fs = Arc::clone(&services.fs);
             let turns = Arc::clone(&turns);
             let tx = tx.clone();
@@ -1024,6 +1039,13 @@ impl MediaStore {
                 let design = design_file(&ext);
                 let raw = arke_core::raw::is_raw_extension(&ext);
                 let thumb = thumb_cache().load(&key.thumb_key(), || match design {
+                    None if ext == "svg" => crate::explorer::svg_thumbnail(
+                        fs.as_ref(),
+                        &svg,
+                        &key.path,
+                        key.size,
+                        key.px.max(1),
+                    ),
                     // Only the part that holds the picture is read, however big the file is.
                     Some(design) => arke_core::thumbs::design_thumbnail(
                         fs.as_ref(),

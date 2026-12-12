@@ -65,6 +65,7 @@ use office::{SlidesView, WorkbookView};
 
 mod folder_total;
 mod load;
+pub(crate) use load::{SVG_MAX_SOURCE, svg_thumbnail};
 mod office;
 mod pane;
 mod pdf_pane;

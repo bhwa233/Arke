@@ -184,7 +184,7 @@ pub(super) fn archive_preview(
 
 /// Largest SVG source rendered. Real drawings are far smaller; this keeps a huge or hostile file
 /// from taking long to parse.
-pub(super) const SVG_MAX_SOURCE: u64 = 8 * 1024 * 1024;
+pub(crate) const SVG_MAX_SOURCE: u64 = 8 * 1024 * 1024;
 /// Width the first, small render of an SVG is made at to learn its proportions.
 pub(super) const SVG_PROBE_SIDE: u32 = 512;
 
@@ -260,7 +260,7 @@ pub(super) fn find(haystack: &[u8], needle: &[u8]) -> Option<usize> {
     haystack.windows(needle.len()).position(|w| w == needle)
 }
 
-/// An SVG rendered to `IMAGE_SIDE` on its long side by GPUI's renderer (resvg). It is parsed once
+/// An SVG rendered to `side` on its long side by GPUI's renderer (resvg). It is parsed once
 /// and rendered twice: a small render shows whether it is portrait or landscape, since the
 /// renderer fits a width. Fonts come from the system; the file is never run or fetched from.
 pub(super) fn load_svg(
@@ -268,6 +268,7 @@ pub(super) fn load_svg(
     renderer: &gpui::SvgRenderer,
     path: &Path,
     size: u64,
+    side: u32,
 ) -> PreviewData {
     use gpui::{DevicePixels, SvgSize};
     if size == 0 || size > SVG_MAX_SOURCE {
@@ -297,13 +298,13 @@ pub(super) fn load_svg(
         // Landscape or square: the width is the long side, and the height follows.
         renderer.render_parsed(
             &parsed,
-            SvgSize::Size(gpui::size(device(IMAGE_SIDE), device(IMAGE_SIDE))),
+            SvgSize::Size(gpui::size(device(side), device(side))),
         )
     } else {
-        let width = (IMAGE_SIDE as f32 * aspect).round().max(1.) as u32;
+        let width = (side as f32 * aspect).round().max(1.) as u32;
         renderer.render_parsed(
             &parsed,
-            SvgSize::ExactSize(gpui::size(device(width), device(IMAGE_SIDE))),
+            SvgSize::ExactSize(gpui::size(device(width), device(side))),
         )
     };
     let Ok(image) = picture else {
@@ -316,6 +317,34 @@ pub(super) fn load_svg(
         image,
         info: None,
     }
+}
+
+pub(crate) fn svg_thumbnail(
+    fs: &dyn Fs,
+    renderer: &gpui::SvgRenderer,
+    path: &Path,
+    size: u64,
+    side: u32,
+) -> Option<arke_core::thumbs::Thumbnail> {
+    let PreviewData::Image {
+        width,
+        height,
+        image,
+        ..
+    } = load_svg(fs, renderer, path, size, side)
+    else {
+        return None;
+    };
+    // GPUI stores BGRA, while the thumbnail cache accepts RGBA.
+    let mut rgba = image.as_bytes(0)?.to_vec();
+    for pixel in rgba.as_chunks_mut::<4>().0 {
+        pixel.swap(0, 2);
+    }
+    Some(arke_core::thumbs::Thumbnail {
+        width,
+        height,
+        rgba,
+    })
 }
 
 /// A plain `.gz`: the inner name and size, and the content when it is small text. Reads the
@@ -580,7 +609,9 @@ pub(super) fn load(
             .map_or(PreviewData::Nothing, photo_data);
     }
     match kind {
-        FileKind::Image if entry.extension() == "svg" => load_svg(fs, svg, path, size),
+        FileKind::Image if entry.extension().eq_ignore_ascii_case("svg") => {
+            load_svg(fs, svg, path, size, IMAGE_SIDE)
+        }
         FileKind::Image if size <= arke_core::filetype::MAX_THUMBNAIL_SOURCE => {
             let Ok(bytes) = fs.read(path, arke_core::filetype::MAX_THUMBNAIL_SOURCE) else {
                 return PreviewData::Nothing;
