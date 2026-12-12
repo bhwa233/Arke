@@ -10,6 +10,32 @@ use crate::settings::{ColumnViewWidths, SettingsStore};
 
 const LONG: &str = "a folder with a rather long name that never fits";
 
+#[gpui::test]
+fn columns_expand_on_click_and_replace_the_right_branch(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    fs.insert_dir(r"C:\m", vec![dir("one"), dir("two")]);
+    fs.insert_dir(r"C:\m\one", vec![dir("inner")]);
+    fs.insert_dir(r"C:\m\one\inner", vec![dir("deep")]);
+    fs.insert_dir(r"C:\m\one\inner\deep", vec![file("x.txt", 1)]);
+    fs.insert_dir(r"C:\m\two", vec![file("y.txt", 1)]);
+    let (view, cx) = setup(cx, fs, Arc::default(), r"C:\m\one");
+    wait_until(cx, &view, "load", loaded(r"C:\m\one"));
+    cx.simulate_resize(gpui::size(px(1800.), px(800.)));
+    cx.dispatch_action(crate::explorer::ViewColumns);
+    wait_until(cx, &view, "parent", |v| v.parent_column_names().len() == 2);
+    for path in [r"C:\m\one\inner", r"C:\m\one\inner\deep"] {
+        let pos = centre(cx, "row-0");
+        cx.simulate_click(pos, Modifiers::none());
+        wait_until(cx, &view, "expanded", loaded(path));
+        cx.run_until_parked();
+    }
+    assert!(cx.debug_bounds("ancestor-1").is_some());
+    let other = centre(cx, "ancestor-0-row-1");
+    cx.simulate_click(other, Modifiers::none());
+    wait_until(cx, &view, "other branch", loaded(r"C:\m\two"));
+    assert!(cx.debug_bounds("ancestor-0").is_none());
+}
+
 /// `C:\m\one` in the column view, in a window wide enough for the preview. In a workspace, so the
 /// pane sits beside the sidebar as in the app (the widths add up to the window's).
 fn open_columns(

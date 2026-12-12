@@ -70,7 +70,13 @@ impl Explorer {
     fn marquee_origin(&self) -> Point<Pixels> {
         let origin = self.list_bounds.get().origin;
         if self.columns_active() {
-            origin + point(self.parent_column_drawn(), theme::s_4())
+            origin
+                + point(
+                    self.ancestor_width()
+                        + self.parent_column_drawn()
+                        + self.column_view.horizontal.offset().x,
+                    theme::s_4(),
+                )
         } else {
             origin
         }

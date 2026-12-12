@@ -1041,7 +1041,12 @@ impl Explorer {
             }
             return true;
         }
-        if !crate::prefs::single_click() || m.control || m.shift || m.alt || self.renaming.is_some()
+        let expand = self.columns_active() && self.path_at(ix).is_some_and(|(_, folder)| folder);
+        if (!expand && !crate::prefs::single_click())
+            || m.control
+            || m.shift
+            || m.alt
+            || self.renaming.is_some()
         {
             return false;
         }
