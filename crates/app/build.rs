@@ -166,7 +166,19 @@ fn main() {
     });
     let channel = env_or("ARKE_CHANNEL", || "dev".into());
     let commit = env_or("ARKE_COMMIT", git_commit);
-    let repo = env_or("ARKE_RELEASES_REPO", String::new);
+    println!("cargo:rerun-if-env-changed=ARKE_RELEASES_REPO");
+    println!("cargo:rerun-if-changed=../../release.toml");
+    let repo = std::env::var("ARKE_RELEASES_REPO").unwrap_or_else(|_| {
+        include_str!("../../release.toml")
+            .lines()
+            .filter_map(|line| line.split_once('='))
+            .find(|(key, _)| key.trim() == "repo")
+            .expect("missing repo in release.toml")
+            .1
+            .trim()
+            .trim_matches('"')
+            .to_owned()
+    });
     println!("cargo:rustc-env=ARKE_VERSION={version}");
     println!("cargo:rustc-env=ARKE_CHANNEL={channel}");
     println!("cargo:rustc-env=ARKE_COMMIT={commit}");
