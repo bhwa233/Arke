@@ -2,6 +2,12 @@
 
 由 `cargo xtask version` 從 `.changeset/` 的檔案產生；英文版是 [CHANGELOG.md](CHANGELOG.md)。
 
+## 0.13.1 (2026-12-12)
+
+### 修正
+
+- 補上安裝指令碼的校驗檔，修正 Windows 發布流程中斷。
+
 ## 0.13.0 (2026-12-12)
 
 ### 新功能

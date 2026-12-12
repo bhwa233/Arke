@@ -1405,6 +1405,10 @@ fn cmd_publish(args: &[String]) -> Result<()> {
             .file_name()
             .map_or_default(|n| n.to_string_lossy().into_owned());
         let sha = file.with_file_name(format!("{name}.sha256"));
+        // Windows-only releases also ship install.sh without a Linux build to hash it.
+        if name == INSTALL_SCRIPT {
+            write_sha256(file)?;
+        }
         let sig = sign(file, &name, &version, &key)?;
         uploads.push((file.clone(), name.clone()));
         uploads.push((sha, format!("{name}.sha256")));
