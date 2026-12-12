@@ -34,13 +34,17 @@ use gpui::{
     WindowBounds, WindowKind, WindowOptions, div, point, px, size,
 };
 
-/// Room around a panel for its shadow. Menus use `theme::elev_menu` (3 px down, sigma 10) and the
-/// tab ghost `theme::elev_float` (at most 3 px down, sigma 6, so it ends about 18 px out at the
-/// sides, 15 above and 21 below). The margins hold all of the tab ghost's shadow and the visible
-/// part of a menu's: what they cut off of its tail darkens by about 1% or less.
-const SHADOW_X: f32 = 24.;
-const SHADOW_TOP: f32 = 16.;
-const SHADOW_BOTTOM: f32 = 32.;
+/// Room around a panel for its shadow. Menus use `theme::elev_menu`, whose widest layer in the
+/// dark theme is 6 px down with sigma 12 (#798), and the tab ghost `theme::elev_float` (at most
+/// 3 px down, sigma 6). The margins hold the visible part of a menu's shadow, about two sigmas
+/// past the panel on every side once its offset is counted: what they cut off of its tail darkens
+/// by well under 1%. Only the panel takes the mouse (`os_popup::set_hit_area`), so the larger room
+/// doesn't take clicks from what is under it.
+pub(crate) const SHADOW_X: f32 = 28.;
+/// Room above the panel (the shadows are offset down, so less is needed than below).
+pub(crate) const SHADOW_TOP: f32 = 20.;
+/// Room below the panel.
+pub(crate) const SHADOW_BOTTOM: f32 = 36.;
 /// A submenu overlaps its parent level by this much, as before.
 const OVERLAP: f32 = 2.;
 /// Space between a control and the dropdown under it.
@@ -198,6 +202,18 @@ pub(crate) fn place_below(
     ScreenRect::new(x, y, width, height)
 }
 
+/// Whether a panel placed at `panel` for `anchor` opened upward. At a point: when more of it is
+/// above the point than below, which is the case for a menu flipped up to fit ([`place_at`]) and
+/// for one too tall to fit either way that ends up mostly above the point. Under a control: when
+/// it went above it ([`place_below`]). A submenu never does: it is lined up with its row.
+fn opens_up(anchor: &Anchor, panel: ScreenRect) -> bool {
+    match anchor {
+        Anchor::At(_, y) => i64::from(panel.top) + i64::from(panel.bottom) < 2 * i64::from(*y),
+        Anchor::Below { control, .. } => panel.bottom <= control.top,
+        Anchor::Beside { .. } => false,
+    }
+}
+
 /// Where a popup goes.
 pub enum Anchor {
     /// Its top-left corner at a point (a right-click), in physical screen pixels.
@@ -258,6 +274,9 @@ pub struct PopupState {
     /// The window's place (the panel and the room for its shadow).
     frame: Cell<Option<ScreenRect>>,
     left: Cell<bool>,
+    /// Whether it opened upward, away from where it was asked to open: set when it is first
+    /// placed and kept, so a menu that grows later doesn't change its mind ([`Self::opened_up`]).
+    opened_up: Cell<Option<bool>>,
     window: Cell<Option<AnyWindowHandle>>,
     group: Group,
     /// A popup opened at a point that was moved since (a drag image following the pointer).
@@ -351,6 +370,15 @@ impl PopupState {
         self.window.get()
     }
 
+    /// Whether it opened upward when it was first placed (`None` until then): a menu opened at a
+    /// point ([`Anchor::At`]) that had to flip up to fit, or that covers the point with more of it
+    /// above than below; a dropdown placed above its control. Decided once: a menu whose rows
+    /// come in later and that is placed again keeps the answer, so what it draws by it (the
+    /// context menu's icon row, #671) doesn't jump from one end to the other.
+    pub const fn opened_up(&self) -> Option<bool> {
+        self.opened_up.get()
+    }
+
     /// The panel's place on the screen (physical pixels), once placed.
     #[cfg(any(test, feature = "test-support"))]
     pub const fn placed(&self) -> Option<ScreenRect> {
@@ -424,6 +452,9 @@ impl PopupState {
         let Some((panel, left)) = self.target(bounds.size) else {
             return;
         };
+        if self.opened_up.get().is_none() {
+            self.opened_up.set(Some(opens_up(&self.anchor, panel)));
+        }
         if self.placed.get() == Some(panel) && self.left.get() == left {
             return;
         }
@@ -544,6 +575,7 @@ pub fn open(
         placed: Cell::new(None),
         frame: Cell::new(None),
         left: Cell::new(false),
+        opened_up: Cell::new(None),
         window: Cell::new(None),
         group: group.clone(),
         moved_to: Cell::new(None),
@@ -997,6 +1029,34 @@ mod tests {
         );
         // Taller than the work area: starts at its top (the level scrolls).
         assert_eq!(place_at((500, 500), (240, 1200), WORK).top, 0);
+    }
+
+    /// A menu tells whether it opened up from the point (#671): not when it hangs below it, yes
+    /// when it flipped up, and, too tall for either, by which side of the point most of it is on.
+    #[test]
+    fn a_menu_opened_up_only_when_most_of_it_is_above_the_point() {
+        let at = |x: i32, y: i32, size: (i32, i32)| {
+            super::opens_up(&super::Anchor::At(x, y), place_at((x, y), size, WORK))
+        };
+        assert!(!at(500, 300, (240, 400)), "below the pointer");
+        assert!(at(500, 900, (240, 400)), "flipped up near the bottom");
+        assert!(
+            at(500, 900, (240, 960)),
+            "kept inside, mostly above the pointer"
+        );
+        assert!(
+            !at(500, 100, (240, 1000)),
+            "kept inside, mostly below the pointer"
+        );
+        let control = ScreenRect::new(300, 900, 120, 32);
+        let above = place_below(control, (200, 300), WORK, false, 4);
+        assert!(super::opens_up(
+            &super::Anchor::Below {
+                control,
+                align_right: false
+            },
+            above
+        ));
     }
 
     #[test]

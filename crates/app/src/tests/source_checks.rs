@@ -167,10 +167,12 @@ fn ui_text_comes_from_locales() {
         "UI text hard-coded in source:\n{}",
         hardcoded.join("\n")
     );
-    let languages: BTreeSet<String> = ["en", "zh-TW", "zh-CN", "ja", "de", "es", "pt-BR"]
-        .iter()
-        .map(|s| (*s).to_owned())
-        .collect();
+    let languages: BTreeSet<String> = [
+        "en", "zh-TW", "zh-CN", "ja", "de", "es", "pt-BR", "ru", "fr", "ko",
+    ]
+    .iter()
+    .map(|s| (*s).to_owned())
+    .collect();
     let missing: Vec<String> = used
         .iter()
         .filter(|k| {
@@ -272,6 +274,15 @@ fn code_stays_in_its_layer() {
 
 /// The controls that stay local ("file function"), each with why it isn't a component.
 const STAYS_LOCAL: &[&str] = &[
+    // The layout editor's choices of the pane bar's states: one stop of its own keyboard walk
+    // each (the editor takes every key), lit by its cursor, not focusable controls.
+    "workspace/edit_layout.rs chip",
+    // A pane bar button as the layout editor draws it, a picture to drag (its handle is the
+    // editor's), never pressed.
+    "workspace/edit_layout.rs bar_button",
+    // Not a switch control: a text field row for the message sent on a selection change (the
+    // external previewer's "Switch" line), drawn with the same command field as its neighbours.
+    "workspace/settings_panel/files.rs external_preview_switch",
     // A row of the network dialog's chips read as one radio group, one Tab stop whose arrows
     // pick (#795): the chips are the dialog's own, and the settings' radio group draws tiles.
     "net_dialog.rs chip_group",
@@ -286,9 +297,16 @@ const STAYS_LOCAL: &[&str] = &[
     // folder's and the selection's buttons): the controls inside are Button, Toggle and
     // IconButton.
     "explorer/compare.rs render_compare_chip",
-    "explorer/compare.rs render_dual_toggles",
     "explorer/view/context_bar.rs render_folder_buttons",
-    "explorer/view/context_bar.rs add_selection_buttons",
+    // Shorthands for `compare::toggle`, `action_button` and `ghost_button`, which draw the
+    // Toggle and IconButton components: one per button of the pane bar the user arranges.
+    "explorer/compare.rs render_sync_toggle",
+    "explorer/compare.rs render_compare_toggle",
+    "explorer/view/context_bar.rs selection_button",
+    "explorer/bar_layout.rs edit_layout_button",
+    // Named like a control, but only lays out a version's highlight cards in What's new (one
+    // large, the others under it); `highlight_view` draws each card.
+    "workspace/whats_new_page.rs cards",
     // Shorthands for `view::buttons::ghost_button_inked`, which draws an IconButton.
     "explorer/view/buttons.rs ghost_button",
     "explorer/view/buttons.rs ghost_button_turned",
@@ -357,13 +375,9 @@ const STAYS_LOCAL: &[&str] = &[
     // Settings sections and rows built from the components (Card, Switch, Button and the
     // dropdown); `card` and `wrapping_card` are a settings row, not the Card component.
     "workspace/report_page.rs report_card",
-    "workspace/settings_panel/files.rs single_click_card",
-    "workspace/settings_panel/appearance.rs tabs_card",
-    "workspace/settings_panel/files.rs preview_card",
     "workspace/settings_panel/rows.rs card",
     "workspace/settings_panel/rows.rs wrapping_card",
     "workspace/settings_panel/appearance.rs font_card",
-    "workspace/settings_panel/sorting.rs folder_views_card",
     "workspace/settings_panel/search_page.rs search_history_card",
     "workspace/update_page.rs update_card",
     // Columns as toggled chips filled with the accent: no component has that look.
@@ -377,9 +391,6 @@ const STAYS_LOCAL: &[&str] = &[
     "workspace/tabstrip.rs strip_scroll_button",
     // The bubble every tooltip draws in: a tooltip, not a control.
     "workspace/tooltips.rs tooltip_card",
-    // The first-run card in the window's corner, and its keys.
-    "workspace/welcome.rs welcome_card",
-    "workspace/welcome.rs card_keys",
 ];
 /// What drawing through a component looks like in a function's body.
 const COMPONENTS: &[&str] = &[
@@ -696,6 +707,15 @@ const SHARED_STATE: &[(&str, &str)] = &[
     ("explorer/dnd.rs DRAG_ID", "id counter; never drawn"),
     ("explorer/dnd/hold.rs NEXT", "id counter; never drawn"),
     ("explorer/menu/archive.rs NEXT", "id counter; never drawn"),
+    (
+        "explorer/menu/windows_menu.rs EVERY_FILE",
+        "which packaged commands the classic menu brings, learned from each; never drawn",
+    ),
+    (
+        "explorer/menu/windows_menu.rs WINDOWS_OWN",
+        "what Windows calls its \"New\" and \"Open with\", learned to filter the Windows menu; \
+         never drawn",
+    ),
     ("explorer/menu.rs NEXT_MENU", "id counter; never drawn"),
     ("explorer/menu.rs NEXT_REQUEST", "id counter; never drawn"),
     ("explorer/path_bar.rs NEXT", "id counter; never drawn"),
@@ -716,6 +736,39 @@ const SHARED_STATE: &[(&str, &str)] = &[
         "the toolbar row being drawn, filled and read within one draw",
     ),
     ("external.rs NEXT", "id counter for list files; never drawn"),
+    (
+        "layout/marks.rs MARKS",
+        "where the layout editor's items were drawn, set only while it is open; a change \
+         redraws the window it is open in",
+    ),
+    (
+        "explorer/ops.rs NEXT_FLASH",
+        "id counter for copy flashes; never drawn",
+    ),
+    (
+        "media.rs THUMBNAIL_HANDLERS",
+        "which extensions have a Windows thumbnail handler, read once in the background; the \
+         window draws again when the answer comes",
+    ),
+    (
+        "media.rs HANDLER_PROBE",
+        "whether the thumbnail handler probe has started; never drawn",
+    ),
+    (
+        "search_history.rs PUBLISHED",
+        "a snapshot of the visit history the integration API's search ranks with (#432); never \
+         drawn",
+    ),
+    (
+        "search_history.rs USED",
+        "whether the visit history ranks searches, for the integration API's search (#432); \
+         never drawn",
+    ),
+    (
+        "layout/marks.rs BAR_ROOM",
+        "how tall the layout editor's own pane bar was drawn, read only while it is open; a \
+         change redraws the window",
+    ),
     ("external.rs SID", "the user's SID, read once; never drawn"),
     ("frame_probe.rs PROBE", "frame timing log; never drawn"),
     (
@@ -739,12 +792,20 @@ const SHARED_STATE: &[(&str, &str)] = &[
         "design files without a thumbnail; read when loading, not while drawing",
     ),
     (
+        "media.rs ASK_WINDOWS",
+        "images and PDFs Windows makes the thumbnail of; the failed load that adds one redraws",
+    ),
+    (
         "media.rs PER_FILE_ICONS",
         "icon lookup cache; an answer calls the probe's `changed`, which redraws",
     ),
     (
         "media.rs PROBE",
         "the icon probe thread's queue; never drawn",
+    ),
+    (
+        "layout.rs ORDERS",
+        "memo of the regions' stored orders, which come from the settings",
     ),
     (
         "menu_order.rs RANKS",
@@ -758,6 +819,10 @@ const SHARED_STATE: &[(&str, &str)] = &[
     (
         "menu_pin_looks.rs SAVING",
         "a write in progress; never drawn",
+    ),
+    (
+        "finish_first.rs TABLESS",
+        "where operations report once their tab closed; set once, never drawn",
     ),
     (
         "op_queue.rs QUEUE",
@@ -818,6 +883,18 @@ const SHARED_STATE: &[(&str, &str)] = &[
         "display preference: set only in prefs::apply, which bumps prefs::Revision",
     ),
     (
+        "prefs.rs LOOK_H",
+        "display preference: set only through its setter, which bumps prefs::Revision",
+    ),
+    (
+        "prefs.rs LOOK_W",
+        "display preference: set only through its setter, which bumps prefs::Revision",
+    ),
+    (
+        "prefs.rs PREVIEW_INFO_HIDDEN",
+        "display preference: set only by its setter and prefs::apply, which bump prefs::Revision",
+    ),
+    (
         "prefs.rs PREVIEW_SPLIT",
         "display preference: set only through its setter, which bumps prefs::Revision",
     ),
@@ -831,6 +908,10 @@ const SHARED_STATE: &[(&str, &str)] = &[
     ),
     (
         "prefs.rs SHOW_CREATED",
+        "display preference: set only in prefs::apply, which bumps prefs::Revision",
+    ),
+    (
+        "prefs.rs SHOW_DIMENSIONS",
         "display preference: set only in prefs::apply, which bumps prefs::Revision",
     ),
     (
@@ -926,6 +1007,18 @@ const SHARED_STATE: &[(&str, &str)] = &[
         "shell helper process: who serves menus; never drawn",
     ),
     (
+        "shell_host/again.rs READ",
+        "shell helper process: what open menus were read from; never drawn",
+    ),
+    (
+        "texts.rs PLACES",
+        "where each text is, unpacked once; never changes",
+    ),
+    (
+        "texts.rs TABLES",
+        "a language's texts, unpacked once; never change",
+    ),
+    (
         "thumb_host.rs PDF_NEXT",
         "thumbnail helper process: which to wait for; never drawn",
     ),
@@ -1011,6 +1104,14 @@ const SHARED_STATE: &[(&str, &str)] = &[
         "a menu row drag in Settings; GPUI refreshes the window on every move of a drag",
     ),
     (
+        "workspace/settings_panel/registry.rs DEFAULTS",
+        "Settings::default(), made once; never changes",
+    ),
+    (
+        "workspace/settings_panel/reset.rs MARK",
+        "the Settings row being drawn, set and read within one draw",
+    ),
+    (
         "workspace/settings_panel/search.rs BUILD",
         "the Settings search's rows, filled and read within one draw",
     ),
@@ -1072,6 +1173,38 @@ fn shared_state_is_listed() {
 /// refreshed anyway. Keys are `path Type`.
 const NOT_DRAWN: &[(&str, &str)] = &[
     (
+        "finish_first.rs Waiting",
+        "a quit waiting for file operations; nothing draws from it",
+    ),
+    (
+        "explorer/top_bar.rs AdminAlone",
+        "set before the first window opens, if at all, and never changed",
+    ),
+    (
+        "open_request.rs RecentRequests",
+        "counts open requests that keep coming back (#913); nothing draws from it",
+    ),
+    (
+        "explorer/dnd.rs RecycledDragStart",
+        "Recycle Bin items a drag is starting with, read once when the drag begins and removed \
+         when it ends; nothing draws from it",
+    ),
+    (
+        "explorer/ops.rs CopyFlash",
+        "the rows to flash after a copy, read as the list draws; set with the notify that \
+         redraws the pane and cleared by its own timer, which notifies too",
+    ),
+    (
+        "recycle_bin.rs BinCut",
+        "the bin items cut to the clipboard; the page that cut them notifies when it changes, \
+         and the clipboard sequence decides whether it still holds",
+    ),
+    (
+        "explorer/top_bar.rs PathBoxSlot",
+        "where a folder's path box was drawn, noted as it is drawn; a page reads it while it \
+         shows instead of the folder, which isn't drawn then, so it doesn't change meanwhile",
+    ),
+    (
         "commands.rs Applied",
         "the shortcuts last applied; read when the settings change",
     ),
@@ -1098,6 +1231,11 @@ const NOT_DRAWN: &[(&str, &str)] = &[
     (
         "explorer/dnd.rs RightDrag",
         "a drag; GPUI refreshes the window on every move of a drag",
+    ),
+    (
+        "explorer/menu/new_types.rs Known",
+        "the file types under \"New\": copied into a menu as it opens; an open one is updated \
+         by its pane's event, which notifies",
     ),
     (
         "explorer/sizes.rs SizeCache",
@@ -1168,8 +1306,8 @@ const NOT_DRAWN: &[(&str, &str)] = &[
         "a drag; GPUI refreshes the window on every move, and the folder check refreshes too",
     ),
     (
-        "workspace/welcome.rs Guide",
-        "the card writes its window and focus here while it draws, so observing it would redraw          forever; the guide's buttons refresh every window themselves",
+        "workspace/welcome.rs WelcomeDecided",
+        "the first run's welcome page was decided on at startup; never drawn",
     ),
     (
         "workspace/whats_new_page.rs StartupDone",
@@ -1404,11 +1542,16 @@ const TEST_HOOKS: &[(&str, &str)] = &[
     ("app/explorer/confirm.rs confirm_pressed_for_test", DRAWN),
     ("app/explorer/details.rs header_columns_for_test", DRAWN),
     ("app/explorer/details.rs row_width_for_test", DRAWN),
+    (
+        "app/explorer/dimensions.rs dimension_reads_for_test",
+        INSIDE,
+    ),
     ("app/explorer/dnd.rs decide_for_test", OUTSIDE),
     ("app/explorer/dnd.rs drop_for_test", OUTSIDE),
     ("app/explorer/dnd.rs drop_hover_for_test", INSIDE),
     ("app/explorer/dnd.rs on_row_mouse_down_for_test", OUTSIDE),
     ("app/explorer/filters.rs panel_geometry_for_test", DRAWN),
+    ("app/explorer/marquee.rs grid_left_for_test", DRAWN),
     ("app/explorer/marquee.rs header_offset_for_test", DRAWN),
     ("app/explorer/marquee.rs list_bounds_for_test", DRAWN),
     ("app/explorer/marquee.rs list_scroll_for_test", DRAWN),
@@ -1437,6 +1580,12 @@ const TEST_HOOKS: &[(&str, &str)] = &[
     ("app/explorer/path_bar.rs path_popup_for_test", REACHES),
     ("app/explorer/path_bar.rs path_popup_rows_for_test", DRAWN),
     ("app/explorer/path_bar.rs path_popup_scroll_for_test", DRAWN),
+    ("app/explorer/photos.rs photo_cells_for_test", DRAWN),
+    (
+        "app/explorer/photos.rs photo_headers_known_for_test",
+        INSIDE,
+    ),
+    ("app/explorer/photos.rs photo_moves_for_test", MOTION),
     ("app/explorer/preview.rs divider_drag_for_test", INSIDE),
     ("app/explorer/preview.rs preview_landed_for_test", OUTSIDE),
     ("app/explorer/preview/load.rs show_loading_for_test", INSIDE),
@@ -1488,6 +1637,10 @@ const TEST_HOOKS: &[(&str, &str)] = &[
     ("app/update.rs set_for_test", SETS_UP),
     ("app/update_quiet.rs set_host_for_test", SETS_UP),
     ("app/whats_new.rs set_localized_changelog_for_test", SETS_UP),
+    // A release's changelog with highlights, and their pictures, which the build only has for
+    // a real release.
+    ("app/whats_new.rs set_changelog_for_test", SETS_UP),
+    ("app/whats_new.rs set_media_for_test", SETS_UP),
     ("app/workspace.rs shared_preview_for_test", INSIDE),
     (
         "app/workspace/dialogs.rs archive_password_for_test",
@@ -1521,7 +1674,15 @@ const TEST_HOOKS: &[(&str, &str)] = &[
         "app/workspace/settings_panel.rs dropdown_placed_for_test",
         DRAWN,
     ),
+    (
+        "app/workspace/settings_panel.rs list_scroll_for_test",
+        DRAWN,
+    ),
     ("app/workspace/settings_panel.rs scroll_for_test", DRAWN),
+    (
+        "app/workspace/settings_panel.rs set_fonts_for_test",
+        SETS_UP,
+    ),
     (
         "app/workspace/settings_panel.rs settings_panel_for_test",
         REACHES,
@@ -1562,6 +1723,8 @@ const TEST_HOOKS: &[(&str, &str)] = &[
         "app/workspace/whats_new_page.rs whats_new_for_test",
         REACHES,
     ),
+    // Stands in for security software that refuses Arke's own copy of a file.
+    ("platform/windows/fast_copy.rs refuse_for_test", SETS_UP),
     ("ui/motion.rs force_for_test", SETS_UP),
     ("ui/motion.rs set_playing_for_test", MOTION),
     ("ui/splitter.rs hover_color_for_test", DRAWN),
@@ -1652,11 +1815,6 @@ const WINDOW_REFRESHES: &[(&str, usize, &str)] = &[
         "workspace/pindrop.rs",
         1,
         "the pin zone's folder check during a drag (PinDrop, listed in NOT_DRAWN)",
-    ),
-    (
-        "workspace/welcome.rs",
-        8,
-        "the guide (Guide, listed in NOT_DRAWN): observing it would redraw forever",
     ),
 ];
 

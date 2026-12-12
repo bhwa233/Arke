@@ -92,16 +92,30 @@ struct ToastKeys {
 
 impl Explorer {
     /// Regular toasts close after a while; errors and progress don't.
+    ///
+    /// The countdown waits while the pointer is on the toast and starts over when it leaves.
+    /// A finished (or abandoned) countdown is forgotten, so the same text shown again later (a
+    /// second delete: "Moved to Recycle Bin") gets a timer of its own (#887).
     pub(super) fn schedule_notice_dismiss(&mut self, cx: &mut Context<Self>) {
         let Some(notice) = self.notice.text.clone() else {
+            self.notice.toast.timer = None;
+            self.notice.toast.hovered = false;
             return;
         };
+        if self.notice.toast.hovered {
+            self.notice.toast.timer = None;
+            return;
+        }
+        // The same notice still counting down: let it. A notice set again, even with the same
+        // words (a second delete within the time: "Moved to Recycle Bin"), is a new string, and
+        // counts down from the start, so its Undo gets its whole time (#887).
+        let id = Self::notice_id(self.notice.text.as_ref());
         if self
             .notice
             .toast
             .timer
             .as_ref()
-            .is_some_and(|(n, _)| *n == notice)
+            .is_some_and(|(shown_id, _)| *shown_id == id)
         {
             return;
         }
@@ -111,11 +125,7 @@ impl Explorer {
             .undo
             .as_ref()
             .is_some_and(|(text, _)| *text == notice)
-            || self
-                .notice
-                .action
-                .as_ref()
-                .is_some_and(|a| a.text == notice)
+            || self.notice.actions.iter().any(|a| a.text == notice)
         {
             NOTICE_UNDO_TTL
         } else {
@@ -124,13 +134,24 @@ impl Explorer {
         let task = cx.spawn(async move |this, cx| {
             cx.background_executor().timer(ttl).await;
             let _ = this.update(cx, |this, cx| {
+                // This task is finished: let go of it without cancelling it from inside.
+                if let Some((_, done)) = this.notice.toast.timer.take() {
+                    done.detach();
+                }
                 if this.notice.text.as_deref() == Some(shown.as_str()) {
                     this.notice.text = None;
                     cx.notify();
                 }
             });
         });
-        self.notice.toast.timer = Some((notice, task));
+        self.notice.toast.timer = Some((id, task));
+    }
+
+    /// Which notice `text` is: where its string lives. Every notice is set as a new `String`
+    /// (`notice.text = Some(..)`), made while the one it replaces still exists, so a notice set
+    /// again with the same words is told apart from the one counting down.
+    fn notice_id(text: Option<&String>) -> usize {
+        text.map_or(0, |text| text.as_ptr() as usize)
     }
 
     /// Running file operation: current item, progress bar, cancel. Also drawn by other views
@@ -151,7 +172,7 @@ impl Explorer {
         let job = crate::op_center::OpCenter::jobs(cx)
             .iter()
             .find(|job| Arc::ptr_eq(&job.progress, progress))
-            .map(|job| (job.detail(), job.fraction()));
+            .map(|job| (job.toast_detail(), job.fraction()));
         if let Some((detail, fraction)) = job.filter(|_| !cancelling) {
             let cancel = Arc::clone(progress);
             return toast(
@@ -209,6 +230,29 @@ impl Explorer {
         )
     }
 
+    /// [`Self::op_toast`] that opens the list of file operations when clicked: the jobs waiting
+    /// and "Pause queue" are there. The keyboard and screen readers have the list's own button. No
+    /// tooltip: it would cover the text.
+    fn own_op_toast(
+        progress: &Arc<crate::shell::OpProgress>,
+        verb: &'static str,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        use std::sync::atomic::Ordering;
+        let running = Arc::clone(progress);
+        div()
+            .id("toast-ops-open")
+            .cursor_pointer()
+            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                // Its Cancel hears the click first.
+                if !running.cancel.load(Ordering::Relaxed) {
+                    this.open_ops(cx);
+                }
+            }))
+            .child(Self::op_toast(progress, verb, cx))
+            .into_any_element()
+    }
+
     /// Short message with Close, plus Undo when it reports an operation that can still be undone.
     fn notice_toast(&self, notice: &str, cx: &mut Context<Self>) -> AnyElement {
         let mut actions: Vec<(_, Listener)> = Vec::new();
@@ -227,13 +271,13 @@ impl Explorer {
                 })),
             ));
         }
-        if let Some(action) = self.notice.action.as_ref().filter(|a| a.text == notice) {
+        for action in self.notice.actions.iter().filter(|a| a.text == notice) {
             let run = std::rc::Rc::clone(&action.run);
             actions.push((
                 std::borrow::Cow::Owned(action.label.to_string()),
                 Box::new(cx.listener(move |this, _: &ClickEvent, _, cx| {
                     this.notice.text = None;
-                    this.notice.action = None;
+                    this.notice.actions.clear();
                     // After this view's update: the action may read it (the sidebar does).
                     let run = std::rc::Rc::clone(&run);
                     cx.defer(move |cx| run(cx));
@@ -248,14 +292,25 @@ impl Explorer {
                 cx.notify();
             })),
         ));
-        toast(
-            "toast-notice",
-            Icon::ArrowRight,
-            notice.to_owned(),
-            Tone::Normal,
-            Progress::None,
-            actions,
-        )
+        // The countdown to close waits while the pointer is on the toast (see
+        // `schedule_notice_dismiss`).
+        div()
+            .id("toast-notice-hover")
+            .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
+                if this.notice.toast.hovered != *hovered {
+                    this.notice.toast.hovered = *hovered;
+                    cx.notify();
+                }
+            }))
+            .child(toast(
+                "toast-notice",
+                Icon::ArrowRight,
+                notice.to_owned(),
+                Tone::Normal,
+                Progress::None,
+                actions,
+            ))
+            .into_any_element()
     }
 
     #[expect(
@@ -315,7 +370,7 @@ impl Explorer {
                 });
             if !own_card && ToastDelays::shown(cx, view, OPS_TOAST) {
                 if let Some((progress, verb)) = &self.running.progress {
-                    toasts.push(Self::op_toast(progress, verb, cx));
+                    toasts.push(Self::own_op_toast(progress, verb, cx));
                 } else {
                     toasts.push(toast(
                         "toast-ops",
@@ -444,11 +499,7 @@ impl Explorer {
         let undo =
             self.notice.undo.as_ref().is_some_and(|(text, id)| {
                 text == notice && super::super::UndoHistory::has(cx, *id)
-            }) || self
-                .notice
-                .action
-                .as_ref()
-                .is_some_and(|a| &a.text == notice);
+            }) || self.notice.actions.iter().any(|a| &a.text == notice);
         Some((notice.clone(), undo))
     }
 
@@ -569,7 +620,7 @@ impl Explorer {
     }
 
     /// The toasts up now, or else a notice that is fading out.
-    pub(super) fn render_toast_stack(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(crate) fn render_toast_stack(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         self.render_toasts(cx)
             .or_else(|| self.render_leaving_notice())
     }
@@ -1024,9 +1075,10 @@ pub(crate) struct Notice {
     /// Undo offered on the notice: the notice text it belongs to and the undo id. Ignored once
     /// the notice shows something else.
     pub(crate) undo: Option<(String, u64)>,
-    /// Another action offered on the notice (e.g. the sidebar's Undo for a removed favorite):
-    /// ignored once the notice shows something else.
-    pub(crate) action: Option<super::super::NoticeAction>,
+    /// Other actions offered on the notice, in order (the sidebar's Undo for a removed favorite;
+    /// Retry and "Eject with Windows" for a drive in use): ignored once the notice shows
+    /// something else.
+    pub(crate) actions: Vec<super::super::NoticeAction>,
     /// The toast's timer and fade.
     pub(crate) toast: NoticeToast,
 }
@@ -1036,7 +1088,7 @@ impl Notice {
         Self {
             text: None,
             undo: None,
-            action: None,
+            actions: Vec::new(),
             toast: NoticeToast::new(),
         }
     }
@@ -1045,8 +1097,10 @@ impl Notice {
 /// The notice toast's own state: the timer that closes it, what was drawn last frame and the
 /// toast fading out. Only this module changes it; tests read the fading toast.
 pub(crate) struct NoticeToast {
-    /// The notice counting down to close, and its timer.
-    timer: Option<(String, gpui::Task<()>)>,
+    /// The notice counting down to close (`Explorer::notice_id`), and its timer.
+    timer: Option<(usize, gpui::Task<()>)>,
+    /// The pointer is on the toast: the countdown waits.
+    hovered: bool,
     /// The toast drawn last frame (text, offers Undo), to notice it going away.
     shown: Option<(String, bool)>,
     /// A toast that just went away, fading out.
@@ -1057,6 +1111,7 @@ impl NoticeToast {
     pub(super) const fn new() -> Self {
         Self {
             timer: None,
+            hovered: false,
             shown: None,
             closing: None,
         }

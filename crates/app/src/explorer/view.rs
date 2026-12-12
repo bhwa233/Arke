@@ -30,7 +30,11 @@ pub(super) mod buttons;
 pub(super) mod cells;
 mod context_bar;
 pub(super) mod list;
+mod photo_scrubber;
+mod photos;
 pub(super) mod toasts;
+
+pub(crate) use photo_scrubber::ScrubberState;
 
 /// Above this many selected items their totals aren't computed (total size, the preview's
 /// summary): only the count is shown
@@ -56,6 +60,18 @@ pub(crate) fn active_outline() -> impl IntoElement {
         .right_0()
         .h(px(2.))
         .bg(theme::signal())
+}
+
+/// Split view: a faint wash of the accent over the active pane's paper, drawn under everything
+/// on it (D779): the edge alone was easy to miss. Over the background image, if there is one.
+/// It takes no clicks.
+fn active_tint() -> impl IntoElement {
+    div()
+        .debug_selector(|| "active-pane-tint".to_owned())
+        .absolute()
+        .inset_0()
+        .rounded(theme::r_paper())
+        .bg(theme::active_paper_tint())
 }
 
 fn search_outline(split: bool) -> impl IntoElement {
@@ -94,6 +110,9 @@ pub(crate) struct Measured {
     pub(super) ui_scale: f32,
     /// The grid's column count, from its width.
     pub(crate) grid_cols: usize,
+    /// Space left of the grid's first column: half of what the columns leave over, so the grid
+    /// sits centered in the list (#854). Drawing, the marquee and tests all read this one value.
+    pub(crate) grid_left: Pixels,
 }
 
 impl Measured {
@@ -111,6 +130,7 @@ impl Measured {
             header_x: Rc::default(),
             ui_scale: 1.,
             grid_cols: 1,
+            grid_left: theme::s_8(),
         }
     }
 }
@@ -239,7 +259,9 @@ impl Explorer {
         self.sync_video(window, cx);
         self.sync_parent_column();
         self.sync_link_targets();
+        self.sync_dimensions(cx);
         self.sync_folder_sizes(cx);
+        self.sync_status_total();
         self.sync_cloud_states(window, cx);
     }
 }
@@ -268,11 +290,18 @@ impl Render for Explorer {
             .ui_font()
             .text_size(theme::fs_14())
             .map(|d| Self::root_actions(d, cx))
-            // Split view: clicking a side makes it active.
-            .on_any_mouse_down(cx.listener(|this, _: &MouseDownEvent, _, cx| {
+            // Split view: clicking a side makes it active. A press anywhere but on the
+            // preview's text drops what is selected of it, so Ctrl+C copies files again (#273).
+            .on_any_mouse_down(cx.listener(|this, e: &MouseDownEvent, _, cx| {
                 this.activate_on_press(cx);
+                this.preview.update(cx, |p, cx| p.pressed_at(e.position, cx));
             }))
             .map(|d| Self::mouse_navigation(d, cx))
+            // The layout editor arranges the active pane's bar; the other side of a split tab
+            // draws the same arrangement, faded (`workspace/edit_layout.rs`).
+            .when(!self.marks_here() && crate::layout::marks::on(), |d| {
+                d.opacity(0.45)
+            })
             .child(
                 // The paper: in an unsplit pane, the single rounded sheet holding the list;
                 // in a split layout, flush inside the workspace's shared paper.
@@ -284,14 +313,15 @@ impl Render for Explorer {
                     .flex_1()
                     .min_h_0()
                     .mr(self.paper_margin_right())
-                    .when(!self.pane.split, |d| {
-                        d.mb(theme::paper_gap())
-                            .rounded(theme::r_paper())
-                            .bg(theme::paper())
-                            .shadow(theme::elev_2())
-                            .children(backdrop_layer())
-                    })
-                    .child(self.render_pane_row(window, cx))
+                    .mb(theme::paper_gap())
+                    .rounded(theme::r_paper())
+                    .bg(theme::paper())
+                    .shadow(theme::elev_2())
+                    .children(backdrop_layer())
+                    // Split view: the active side's paper is faintly tinted too, under its rows,
+                    // beside its accent edge (D779).
+                    .children((self.pane.split && self.pane.active).then(active_tint))
+                    .child(self.render_pane_bar(window, cx))
                     .child(
                         div()
                             .flex()
@@ -349,6 +379,8 @@ impl Explorer {
             .on_action(cx.listener(Self::copy_as_path))
             .on_action(cx.listener(Self::add_to_shelf))
             .on_action(cx.listener(Self::toggle_hidden))
+            .on_action(cx.listener(Self::toggle_extensions))
+            .on_action(cx.listener(Self::toggle_preview_details))
             .on_action(cx.listener(Self::copy_files))
             .on_action(cx.listener(Self::cut_files))
             .on_action(cx.listener(Self::paste_files))

@@ -51,10 +51,13 @@ use super::drop_policy::{
 use super::{Explorer, kind_icon, spawn_thread};
 
 mod hold;
+mod writable;
 use crate::media::MediaKey;
-use crate::shell::{DragImage, DragImageRequest};
+use crate::recycle_bin::RecycleBin;
+use crate::shell::{DragImage, DragImageRequest, RecycledItem};
 use crate::theme::{self, UiFont as _};
 pub(crate) use hold::{hold_temp_drop, in_temp_folder, new_drop_folder};
+pub(crate) use writable::Writable;
 
 /// Longest edge when decoding the drag image ourselves.
 const DRAG_THUMBNAIL: u32 = 96;
@@ -72,7 +75,35 @@ pub(crate) struct DraggedFiles {
     /// Dragged from the column view's parent column (#525): `ix` is its row there, and the drag
     /// carries that one item.
     pub(crate) parent_column: bool,
+    /// Dragged out of the Recycle Bin page (#739): `ix` is its row there. `source` (the tab the
+    /// page is in) runs nothing for it; the page restores the items where they are let go.
+    pub(crate) recycled: Option<RecycledDrag>,
 }
+
+/// A drag of Recycle Bin items: the page and the row it started on. What it carries is read from
+/// the page when the drag starts ([`RecycledDragStart`]).
+#[derive(Clone)]
+pub(crate) struct RecycledDrag {
+    pub(crate) page: WeakEntity<RecycleBin>,
+    pub(crate) ix: usize,
+}
+
+/// The items of a Recycle Bin drag and the page they are in.
+#[derive(Clone)]
+pub(crate) struct RecycledItems {
+    pub(crate) page: WeakEntity<RecycleBin>,
+    pub(crate) items: Arc<Vec<RecycledItem>>,
+}
+
+/// What the Recycle Bin drag in progress carries, read from the page as it started: the selection
+/// if the row dragged is in it, else that row alone. Ends with the drag ([`end_list_drag`]).
+pub(crate) struct RecycledDragStart {
+    page: gpui::EntityId,
+    ix: usize,
+    items: Arc<Vec<RecycledItem>>,
+}
+
+impl gpui::Global for RecycledDragStart {}
 
 /// Shelf items being dragged.
 #[derive(Clone)]
@@ -90,6 +121,7 @@ impl DraggedFiles {
             ix,
             shelf: None,
             parent_column: false,
+            recycled: None,
         }
     }
 
@@ -100,6 +132,7 @@ impl DraggedFiles {
             ix,
             shelf: None,
             parent_column: true,
+            recycled: None,
         }
     }
 
@@ -110,11 +143,49 @@ impl DraggedFiles {
             ix: 0,
             shelf: Some(items),
             parent_column: false,
+            recycled: None,
         }
+    }
+
+    /// Items dragged out of the Recycle Bin page, which is in the tab `source`.
+    pub(crate) const fn from_recycled(source: WeakEntity<Explorer>, drag: RecycledDrag) -> Self {
+        Self {
+            source,
+            ix: drag.ix,
+            shelf: None,
+            parent_column: false,
+            recycled: Some(drag),
+        }
+    }
+
+    /// The Recycle Bin items this drag carries (what the page said when it started), if it is
+    /// one.
+    pub(crate) fn recycled_items(&self, cx: &App) -> Option<RecycledItems> {
+        let drag = self.recycled.as_ref()?;
+        let items = match cx
+            .try_global::<RecycledDragStart>()
+            .filter(|s| s.page == drag.page.entity_id() && s.ix == drag.ix)
+        {
+            Some(start) => Arc::clone(&start.items),
+            None => Arc::new(drag.page.upgrade()?.read(cx).drag_items(drag.ix)),
+        };
+        Some(RecycledItems {
+            page: drag.page.clone(),
+            items,
+        })
     }
 
     /// The dragged paths.
     pub(crate) fn paths(&self, cx: &App) -> Vec<PathBuf> {
+        if self.recycled.is_some() {
+            // Where the items are in the bin: not where they will go.
+            return self.recycled_items(cx).map_or_default(|r| {
+                r.items
+                    .iter()
+                    .map(|item| PathBuf::from(&item.now))
+                    .collect()
+            });
+        }
         if let Some(shelf) = &self.shelf {
             return shelf.paths.as_ref().clone();
         }
@@ -128,7 +199,7 @@ impl DraggedFiles {
 
     /// The dragged paths if they are all folders (they can go on the sidebar), else `None`.
     pub(crate) fn folders(&self, cx: &App) -> Option<Vec<PathBuf>> {
-        if self.shelf.is_some() {
+        if self.shelf.is_some() || self.recycled.is_some() {
             return None;
         }
         if let Some(start) = self.start(cx) {
@@ -140,6 +211,14 @@ impl DraggedFiles {
 
     /// The dragged paths, each with whether it is a folder (for the shelf).
     pub(crate) fn items(&self, cx: &App) -> Vec<(PathBuf, bool)> {
+        if self.recycled.is_some() {
+            return self.recycled_items(cx).map_or_default(|r| {
+                r.items
+                    .iter()
+                    .map(|item| (PathBuf::from(&item.now), item.is_dir))
+                    .collect()
+            });
+        }
         if let Some(start) = self.start(cx) {
             return start.items.clone();
         }
@@ -150,7 +229,7 @@ impl DraggedFiles {
 
     /// What this list drag carried when it started, if it is the drag in progress.
     fn start<'a>(&self, cx: &'a App) -> Option<&'a ListDragStart> {
-        if self.shelf.is_some() {
+        if self.shelf.is_some() || self.recycled.is_some() {
             return None;
         }
         cx.try_global::<ListDragStart>().filter(|start| {
@@ -182,15 +261,32 @@ pub(crate) struct PendingDragOut {
     /// Dragged from the shelf, which only holds its items: they go out as copies or shortcuts,
     /// and as a move only with Shift ([`Op::HandOut`]).
     pub(crate) shelf: bool,
+    /// Recycle Bin items, handed over as the shell's own items (`paths` is empty then).
+    pub(crate) recycled: Option<RecycledOut>,
     /// Drag generation; a finished image is only applied to the drag it was made for.
     id: u64,
+}
+
+/// Recycle Bin items being dragged, for the hand-off to Windows (#739).
+#[derive(Clone)]
+pub(crate) struct RecycledOut {
+    /// The page, which lists the bin again once the items have gone.
+    pub(crate) page: WeakEntity<RecycleBin>,
+    /// Tests: the items carried.
+    #[cfg(test)]
+    pub(crate) items: Arc<Vec<RecycledItem>>,
+    /// The shell's IDs of the items, read in the background once the drag has started
+    /// ([`DragPreview::start`]); the drag can leave the window once they are there.
+    pub(crate) ids: Option<Arc<crate::shell::RecycleIds>>,
 }
 
 impl PendingDragOut {
     /// What the program the drag ends in may do with the files: the drop policy's answer for a
     /// drag leaving the window with `modifiers` held.
     pub(crate) fn offers(&self, modifiers: Modifiers) -> Option<Allowed> {
-        let source = if self.shelf {
+        let source = if self.recycled.is_some() {
+            Source::Recycled
+        } else if self.shelf {
             Source::Shelf
         } else {
             Source::Files
@@ -270,11 +366,15 @@ pub(crate) fn end_list_drag(cx: &mut App) {
     if cx.has_global::<ListDragStart>() {
         cx.remove_global::<ListDragStart>();
     }
+    if cx.has_global::<RecycledDragStart>() {
+        cx.remove_global::<RecycledDragStart>();
+    }
 }
 
 /// Whether a list drag that is over still has what it carried recorded.
 pub(crate) fn list_drag_ended(cx: &App) -> bool {
-    !cx.has_active_drag() && cx.has_global::<ListDragStart>()
+    !cx.has_active_drag()
+        && (cx.has_global::<ListDragStart>() || cx.has_global::<RecycledDragStart>())
 }
 
 /// The drag has left the window and Windows OLE drag is running, so the in-app drag card is hidden.
@@ -341,6 +441,9 @@ impl DragPreview {
         grab: gpui::Point<gpui::Pixels>,
         cx: &mut App,
     ) -> Self {
+        if dragged.recycled.is_some() {
+            return Self::start_recycled(dragged, grab, cx);
+        }
         if dragged.shelf.is_none() {
             ListDragStart::record(dragged, cx);
         } else {
@@ -351,6 +454,10 @@ impl DragPreview {
             ..Self::new(dragged, cx)
         };
         let paths = dragged.paths(cx);
+        // An Esc from before this drag doesn't count (`render_drag_out`).
+        if let Some(source) = dragged.source.upgrade() {
+            source.read(cx).services.shell.escape_pressed();
+        }
         let id = DRAG_ID.fetch_add(1, Ordering::Relaxed) + 1;
         let count = paths.len();
         let first = paths.first().cloned();
@@ -365,6 +472,7 @@ impl DragPreview {
                 remote: None,
                 image: None,
                 shelf,
+                recycled: None,
                 id,
             });
         }
@@ -383,6 +491,90 @@ impl DragPreview {
             }
         }
         preview
+    }
+
+    /// The card of a drag out of the Recycle Bin page (#739), and what the drag needs: the items
+    /// (read from the page now), the way out of the window (the shell's IDs, read in the
+    /// background) and Windows' icon for the first one.
+    fn start_recycled(
+        dragged: &DraggedFiles,
+        grab: gpui::Point<gpui::Pixels>,
+        cx: &mut App,
+    ) -> Self {
+        end_list_drag(cx);
+        let Some(drag) = dragged.recycled.as_ref() else {
+            return Self::new(dragged, cx);
+        };
+        let items: Arc<Vec<RecycledItem>> = drag
+            .page
+            .upgrade()
+            .map_or_default(|page| Arc::new(page.read(cx).drag_items(drag.ix)));
+        cx.set_global(RecycledDragStart {
+            page: drag.page.entity_id(),
+            ix: drag.ix,
+            items: Arc::clone(&items),
+        });
+        let preview = Self {
+            grab,
+            ..Self::new(dragged, cx)
+        };
+        let id = DRAG_ID.fetch_add(1, Ordering::Relaxed) + 1;
+        cx.set_global(PendingDragOut {
+            paths: Vec::new(),
+            remote: None,
+            image: None,
+            shelf: false,
+            recycled: Some(RecycledOut {
+                page: drag.page.clone(),
+                #[cfg(test)]
+                items: Arc::clone(&items),
+                ids: None,
+            }),
+            id,
+        });
+        if let (Some(first), Some(source)) = (items.first(), dragged.source.upgrade()) {
+            let services = source.read(cx).services.clone();
+            // The icon of the `$R` item, which has the original name's extension.
+            let job = shelf_image_job(PathBuf::from(&first.now), first.is_dir, items.len());
+            Self::prepare_image(job, id, &services, cx);
+            Self::stage_recycled(items, id, &services, cx);
+        }
+        preview
+    }
+
+    /// Reads the shell's IDs of the dragged Recycle Bin items in the background, which dragging
+    /// them out of the window needs; the drag leaves the window once they are there (the data
+    /// object, on the UI thread, never waits on the bin's listing).
+    fn stage_recycled(
+        items: Arc<Vec<RecycledItem>>,
+        id: u64,
+        services: &super::Services,
+        cx: &mut App,
+    ) {
+        let (tx, rx) = flume::bounded(1);
+        let shell = Arc::clone(&services.shell);
+        spawn_thread("drag-recycled-ids", move || {
+            let _ = tx.send(shell.recycle_drag_ids(&items));
+        });
+        cx.spawn(async move |cx| {
+            let Ok(read) = rx.recv_async().await else {
+                return;
+            };
+            cx.update(|cx| match read {
+                Ok(ids) if cx.has_active_drag() && DRAG_ID.load(Ordering::Relaxed) == id => {
+                    if cx
+                        .try_global::<PendingDragOut>()
+                        .is_some_and(|p| p.id == id)
+                        && let Some(recycled) = cx.global_mut::<PendingDragOut>().recycled.as_mut()
+                    {
+                        recycled.ids = Some(Arc::new(ids));
+                    }
+                }
+                Ok(_) => {}
+                Err(err) => log::info!("recycle bin items not read for drag out: {err}"),
+            });
+        })
+        .detach();
     }
 
     /// Other programs get remote items as virtual files, read from the server as they take
@@ -420,6 +612,7 @@ impl DragPreview {
                         remote: Some(items),
                         image: None,
                         shelf,
+                        recycled: None,
                         id,
                     });
                 }
@@ -461,9 +654,22 @@ impl DragPreview {
     }
 
     pub(crate) fn new(dragged: &DraggedFiles, cx: &App) -> Self {
-        let (paths, kind) = match &dragged.shelf {
-            Some(shelf) => (shelf.paths.as_ref().clone(), shelf.kind),
-            None => dragged.source.upgrade().map_or_else(
+        let recycled = dragged.recycled_items(cx);
+        let (paths, kind) = match (&recycled, &dragged.shelf) {
+            // The card names the items as they were called, not where they sit in the bin.
+            (Some(recycled), _) => (
+                recycled
+                    .items
+                    .iter()
+                    .map(|item| PathBuf::from(&item.name))
+                    .collect(),
+                match recycled.items.as_slice() {
+                    [one] => crate::recycle_bin::kind_of(one),
+                    _ => FileKind::Other,
+                },
+            ),
+            (None, Some(shelf)) => (shelf.paths.as_ref().clone(), shelf.kind),
+            (None, None) => dragged.source.upgrade().map_or_else(
                 || (Vec::new(), FileKind::Other),
                 |e| {
                     let e = e.read(cx);
@@ -844,6 +1050,9 @@ pub(crate) struct FileDrag {
     in_temp: bool,
     volume: Option<String>,
     allowed: Allowed,
+    /// The items, when they are dragged out of the Recycle Bin (`paths` are where they sit in
+    /// it).
+    recycled: Option<RecycledItems>,
 }
 
 impl FileDrag {
@@ -862,6 +1071,22 @@ impl FileDrag {
     /// once the tab they came from is gone.
     pub(crate) fn files(dragged: &DraggedFiles, cx: &App) -> Option<Self> {
         dragged.source.upgrade()?;
+        if let Some(recycled) = dragged.recycled_items(cx) {
+            let paths = recycled
+                .items
+                .iter()
+                .map(|item| PathBuf::from(&item.now))
+                .collect();
+            return Some(Self {
+                source: Source::Recycled,
+                paths: Arc::new(paths),
+                volume: None,
+                folders: Folders::NotAll,
+                in_temp: false,
+                allowed: Allowed::ALL,
+                recycled: Some(recycled),
+            });
+        }
         let folders = |all: bool| if all { Folders::All } else { Folders::NotAll };
         let (source, paths, volume, folders) = if let Some(shelf) = &dragged.shelf {
             // The shelf doesn't say which of its items are folders: they aren't added to the
@@ -886,6 +1111,7 @@ impl FileDrag {
             folders,
             in_temp: false,
             allowed: Allowed::ALL,
+            recycled: None,
         })
     }
 
@@ -917,6 +1143,7 @@ impl FileDrag {
                 links: sys::drop_allows(DropEffect::Link),
             },
             paths: Arc::new(list.to_vec()),
+            recycled: None,
         }
     }
 
@@ -1898,7 +2125,22 @@ pub(crate) fn apply(
         decision.op,
     );
     finish_drop(cx);
-    let FileDrag { source, paths, .. } = drag;
+    let FileDrag {
+        source,
+        paths,
+        recycled,
+        ..
+    } = drag;
+    if source == Source::Recycled {
+        // Moved out of the bin into the folder: the page restores them there (#739).
+        if let (Op::Transfer(_), Some(dest), Some(recycled)) = (decision.op, dest, recycled) {
+            let items = recycled.items.as_ref().clone();
+            let _ = recycled
+                .page
+                .update(cx, |page, cx| page.restore_to(items, dest, cx));
+        }
+        return;
+    }
     let paths = Arc::unwrap_or_clone(paths);
     match decision.op {
         Op::Transfer(transfer) => {
@@ -1958,24 +2200,33 @@ fn transfer_into(
             let (paths, held) = hold_temp_drop(paths);
             if transfer == Transfer::Link && !held {
                 runner.update(cx, |e, cx| e.create_shortcuts(paths, dest, cx));
+            } else if held || transfer == Transfer::Move {
+                runner.update(cx, |e, cx| e.transfer_paths(paths, dest, true, cx));
             } else {
-                let is_move = held || transfer == Transfer::Move;
+                runner.update(cx, |e, cx| {
+                    let shell = Arc::clone(&e.services.shell);
+                    let writable = Writable::note(&paths, move |p| shell.is_fixed_disk(p));
+                    if useful_drop(&paths, &dest) || already_in(&paths, &dest) {
+                        e.run_dropped_copy(paths, dest, writable, cx);
+                    }
+                });
+            }
+        }
+        Source::Files
+        | Source::Shelf
+        | Source::Shell
+        | Source::Recycled
+        | Source::Favorite
+        | Source::Tab { .. } => match transfer {
+            Transfer::Link => runner.update(cx, |e, cx| e.create_shortcuts(paths, dest, cx)),
+            Transfer::Move | Transfer::Copy => {
+                let is_move = transfer == Transfer::Move;
+                if is_move && source == Source::Shelf {
+                    crate::shelf::ShelfStore::global(cx).update(cx, |s, _| s.note_moving(&paths));
+                }
                 runner.update(cx, |e, cx| e.transfer_paths(paths, dest, is_move, cx));
             }
-        }
-        Source::Files | Source::Shelf | Source::Shell | Source::Favorite | Source::Tab { .. } => {
-            match transfer {
-                Transfer::Link => runner.update(cx, |e, cx| e.create_shortcuts(paths, dest, cx)),
-                Transfer::Move | Transfer::Copy => {
-                    let is_move = transfer == Transfer::Move;
-                    if is_move && source == Source::Shelf {
-                        crate::shelf::ShelfStore::global(cx)
-                            .update(cx, |s, _| s.note_moving(&paths));
-                    }
-                    runner.update(cx, |e, cx| e.transfer_paths(paths, dest, is_move, cx));
-                }
-            }
-        }
+        },
     }
 }
 
@@ -2028,9 +2279,11 @@ fn ask(
                 ..PendingDrop::paths(sources, dest)
             }
         }
-        Source::Files | Source::Shelf | Source::Favorite | Source::Tab { .. } => {
-            PendingDrop::paths(paths, dest)
-        }
+        Source::Files
+        | Source::Shelf
+        | Source::Recycled
+        | Source::Favorite
+        | Source::Tab { .. } => PendingDrop::paths(paths, dest),
     };
     runner.update(cx, |e, cx| {
         e.open_drop_menu(pending, default, offers, at, window, cx);
@@ -2392,6 +2645,7 @@ mod tests {
                 remote: None,
                 image: None,
                 shelf,
+                recycled: None,
                 id: 0,
             }
             .offers(Modifiers {

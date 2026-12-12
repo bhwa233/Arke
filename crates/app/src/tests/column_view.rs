@@ -960,3 +960,47 @@ fn the_preview_button_shows_the_setting_in_column_view(cx: &mut TestAppContext) 
     assert!(!view.update(cx, |v, _| v.display.preview_pane));
     assert!(cx.debug_bounds("preview-pane").is_none());
 }
+
+/// #797: a rectangle dragged from empty space in the current column selects the rows it reaches
+/// into, in that column only; a press in the parent column starts none.
+#[gpui::test]
+fn the_column_view_selects_with_a_marquee(cx: &mut TestAppContext) {
+    let (view, cx) = open_columns(
+        cx,
+        vec![
+            file("a.txt", 1),
+            file("b.txt", 1),
+            file("c.txt", 1),
+            file("d.txt", 1),
+        ],
+    );
+    let none = Modifiers::none();
+    let (list, row) = view.update(cx, |v, _| (v.list_bounds_for_test(), v.row_height()));
+    let parent = cx
+        .debug_bounds("parent-column")
+        .expect("the parent column")
+        .size
+        .width;
+    let top = list.top() + crate::theme::s_4();
+    let x = list.left() + parent + px(120.);
+    // From empty space below the four rows up to the middle of the second one: rows 2 to 4.
+    let start = point(x, top + row * 6.5);
+    let end = point(x + px(30.), top + row * 1.5);
+    cx.simulate_mouse_down(start, MouseButton::Left, none);
+    cx.simulate_mouse_move(end, Some(MouseButton::Left), none);
+    cx.simulate_mouse_up(end, MouseButton::Left, none);
+    let names = view.update(cx, |v, _| selected_names(v));
+    assert_eq!(names.len(), 3, "{names:?}");
+    // The box may reach over the parent column; it still selects only the current one's rows.
+    let across = point(list.left() + px(20.), top + row * 0.5);
+    cx.simulate_mouse_down(start, MouseButton::Left, none);
+    cx.simulate_mouse_move(across, Some(MouseButton::Left), none);
+    cx.simulate_mouse_up(across, MouseButton::Left, none);
+    assert_eq!(view.update(cx, |v, _| selected_names(v)).len(), 4);
+    // A press in the parent column's empty space starts no marquee and clears nothing.
+    let in_parent = point(list.left() + px(20.), top + row * 6.5);
+    cx.simulate_mouse_down(in_parent, MouseButton::Left, none);
+    assert!(!view.update(cx, |v, _| v.marquee_started_for_test()));
+    cx.simulate_mouse_up(in_parent, MouseButton::Left, none);
+    assert_eq!(view.update(cx, |v, _| selected_names(v)).len(), 4);
+}

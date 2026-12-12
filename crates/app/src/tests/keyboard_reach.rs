@@ -4,7 +4,9 @@
 //! - a dialog or menu takes the keyboard when it opens: the focus is inside it;
 //! - Tab and Shift+Tab reach every control of a dialog and stay in it (an item of a list, a
 //!   toolbar or a group of choices is reached with the arrows once Tab is on its container);
-//! - Enter and Space press a focused button as a click does;
+//! - Enter and Space press a focused button as a click does, and the press is heard: the focus
+//!   moves, the button's own state changes, something opens or closes, or a message is read out
+//!   ([`Heard`]). A change elsewhere in the dialog is silent;
 //! - a list opens its item's menu with the menu key and with Shift+F10, and Enter does something
 //!   with the item;
 //! - a menu's arrows reach every item, and Esc gives the keyboard back;
@@ -83,11 +85,89 @@ fn signature(cx: &mut VisualTestContext) -> String {
     json.to_string()
 }
 
+/// What a screen reader speaks of by itself. A press that leaves all of it as it was is silent,
+/// whatever else it changed on screen.
+#[derive(Debug, PartialEq)]
+struct Heard {
+    /// The focused element and what is read of it: its name, its value and its states.
+    focus: Option<(accesskit::NodeId, String)>,
+    /// The dialogs and menus open.
+    open: BTreeSet<accesskit::NodeId>,
+    /// The messages read out as they appear or change.
+    said: BTreeSet<(accesskit::NodeId, String)>,
+    windows: usize,
+}
+
+impl Heard {
+    fn now(cx: &mut VisualTestContext) -> Self {
+        let screen = Screen::read(cx);
+        let focus = screen.focused().map(|n| {
+            let read = [
+                "label",
+                "value",
+                "numeric_value",
+                "toggled",
+                "selected",
+                "expanded",
+                "disabled",
+            ]
+            .map(|fact| n.json()["aria"][fact].to_string());
+            (n.id(), read.join(" "))
+        });
+        let open = screen
+            .nodes()
+            .filter(|n| {
+                matches!(
+                    n.role(),
+                    "Dialog" | "AlertDialog" | "Application" | "Menu" | "ListBox"
+                )
+            })
+            .map(|n| n.id())
+            .collect();
+        let said = screen
+            .nodes()
+            .filter(|n| matches!(n.role(), "Status" | "Alert"))
+            // The status bar, read only when asked for.
+            .filter(|n| {
+                !["status-row", "status-row-a11y", "window-status"]
+                    .iter()
+                    .any(|id| n.made_as(id))
+            })
+            .map(|n| (n.id(), n.label().to_owned()))
+            .collect();
+        drop(screen);
+        Self {
+            focus,
+            open,
+            said,
+            windows: cx.cx.update(|cx| cx.windows().len()),
+        }
+    }
+
+    /// Whether going from `self` to `now` is heard: a message that only goes away isn't.
+    fn changed(&self, now: &Self) -> bool {
+        self.focus != now.focus
+            || self.open != now.open
+            || self.windows != now.windows
+            || now.said.difference(&self.said).next().is_some()
+    }
+}
+
+/// What pressing a button did.
+#[derive(Debug, PartialEq, Eq)]
+enum Pressed {
+    Nothing,
+    /// Something changed that a screen reader doesn't speak of.
+    Silent,
+    Heard,
+}
+
 /// The open dialog: the one holding the focus, else the last one in the tree.
 fn dialog_root(screen: &Screen) -> Option<Node<'_>> {
     let dialogs: Vec<Node<'_>> = screen
         .nodes()
-        .filter(|n| matches!(n.role(), "Dialog" | "AlertDialog"))
+        // Quick Look's card is an application, which keeps NVDA out of browse mode.
+        .filter(|n| matches!(n.role(), "Dialog" | "AlertDialog" | "Application"))
         .collect();
     let focus = screen.focused().map(|f| f.id());
     dialogs
@@ -343,10 +423,31 @@ const SURFACES: &[Surface] = &[
         kind: Kind::Dialog,
         open: |_, cx| {
             cx.dispatch_action(crate::workspace::OpenSettings);
-            screen::click(cx, "About");
+            screen::click(cx, &t!("settings.about"));
             screen::click(cx, "Remove…");
         },
         sources: &["dialog:uninstall-dialog"],
+    },
+    Surface {
+        name: "reset settings",
+        kind: Kind::Dialog,
+        // Settings › General › Reset all, with a setting changed so that there is something to
+        // reset.
+        open: |_, cx| {
+            cx.update(|_, cx| {
+                crate::settings::SettingsStore::global(cx).update(cx, |s, cx| {
+                    s.update(|st| st.show_hidden = true, cx);
+                });
+            });
+            cx.dispatch_action(crate::workspace::OpenSettings);
+            cx.run_until_parked();
+            let at = cx
+                .debug_bounds("settings-reset-all")
+                .expect("General shows Reset all")
+                .center();
+            cx.simulate_click(at, gpui::Modifiers::none());
+        },
+        sources: &["dialog:settings-reset-dialog"],
     },
     Surface {
         name: "command palette",
@@ -364,7 +465,7 @@ const SURFACES: &[Surface] = &[
             on_a_file(ws, cx);
             cx.simulate_keystrokes("space");
         },
-        sources: &["dialog-role:explorer/preview/quick_look.rs"],
+        sources: &[],
     },
     Surface {
         name: "sort flyout",
@@ -431,14 +532,21 @@ const SURFACES: &[Surface] = &[
             on_a_file(ws, cx);
             cx.simulate_keystrokes("ctrl-l");
             cx.simulate_input(r"C:\w\");
-            // The folders under what is typed are listed in the background: Down opens their
-            // menu once they are in, so it is pressed until it does (a slow machine took a while).
+            // The folders under what is typed are listed in the background: Down picks the first
+            // once they are in, so it is pressed until the keyboard is in the menu. The menu can
+            // show up (the listing arriving during the press) before a Down has picked anything,
+            // so its mere presence is not the state to wait for.
             let deadline = Instant::now() + Duration::from_secs(20);
             loop {
                 cx.run_until_parked();
                 cx.simulate_keystrokes("down");
                 cx.run_until_parked();
-                if menu_root(&Screen::read(cx)).is_some() || Instant::now() > deadline {
+                let screen = Screen::read(cx);
+                let keyboard_in_menu = menu_root(&screen).is_some_and(|menu| {
+                    let inside = ids(&menu);
+                    screen.focused().is_some_and(|f| inside.contains(&f.id()))
+                });
+                if keyboard_in_menu || Instant::now() > deadline {
                     break;
                 }
                 std::thread::sleep(Duration::from_millis(10));
@@ -518,6 +626,12 @@ const SURFACES: &[Surface] = &[
         open: open_recycle_page,
         sources: &[],
     },
+    Surface {
+        name: "welcome page",
+        kind: Kind::Page,
+        open: |_, cx| cx.dispatch_action(crate::workspace::OpenSetupGuide),
+        sources: &[],
+    },
 ];
 
 /// What makes a surface without being one the window opens by itself.
@@ -528,8 +642,15 @@ const NOT_SURFACES: &[(&str, &str)] = &[
          Updates does what it offers",
     ),
     (
-        "dialog-role:workspace/welcome.rs",
-        "the setup guide: a11y_tree::the_setup_guide_takes_the_focus_and_gives_it_back",
+        "dialog-role:workspace/whats_new_page.rs",
+        "the notice in the window's corner after an update without highlights: it never takes \
+         the keyboard, and Settings › About › What's new opens the same notes",
+    ),
+    (
+        "dialog-role:explorer/view/photos.rs",
+        "the photo wall's jump list of months (#289), opened from its timeline bar: a shortcut for \
+         the pointer, which never takes the keyboard; on the wall itself Page Up, Page Down, Home \
+         and End reach every picture",
     ),
     (
         "dialog-role:properties/view.rs",
@@ -561,6 +682,11 @@ enum Setup {
 /// Surfaces that only exist in the full sidebar, so not with it collapsed.
 const IN_THE_FULL_SIDEBAR: &[&str] = &["sidebar menu"];
 
+/// Pages that are nothing but their own controls (no search box, no path bar): with the sidebar
+/// collapsed they are the window's only area and F6 rightly stays put, so the changed settings
+/// keep the sidebar for them.
+const ONE_AREA_PAGES: &[&str] = &["welcome page"];
+
 /// Opens `surface` in a fresh window set up as `setup` says and checks its kind's rules; the
 /// problems found.
 fn check(surface: &Surface, cx: &mut TestAppContext, setup: Setup) -> Vec<String> {
@@ -569,11 +695,12 @@ fn check(surface: &Surface, cx: &mut TestAppContext, setup: Setup) -> Vec<String
     }
     let (ws, cx) = fixture(cx);
     if setup == Setup::Changed {
+        let collapse = !ONE_AREA_PAGES.contains(&surface.name);
         cx.update(|_, cx| {
             crate::settings::SettingsStore::global(cx).update(cx, |s, cx| {
                 s.update(
                     |st| {
-                        st.sidebar_collapsed = true;
+                        st.sidebar_collapsed = collapse;
                         st.tab_layout = crate::settings::TabLayout::Horizontal;
                         st.search_default = crate::explorer::scope::Scope::Subfolders;
                         st.density = crate::theme::Density::Compact;
@@ -717,20 +844,22 @@ fn check_dialog(
     // window goes too: the open ones all draw on every step, and Settings' are large.
     close_all(cx);
     close_windows(&mut cx.cx);
-    for target in pressable {
-        for key in ["enter", "space"] {
+    // Every control with Enter, then every one with Space: a choice Enter made is another by the
+    // time Space comes to it.
+    for key in ["enter", "space"] {
+        for target in &pressable {
             let (ws, cx) = fixture(&mut cx.cx);
-            let tabs = order.iter().position(|at| *at == target);
-            let pressed = press_in(surface, &ws, cx, &target, key, (tabs, controls.len()));
+            let tabs = order.iter().position(|at| at == target);
+            let pressed = press_in(surface, &ws, cx, target, key, (tabs, controls.len()));
             close_all(cx);
             close_windows(&mut cx.cx);
             match pressed {
-                Err(problem) => {
-                    problems.push(problem);
-                    break;
-                }
-                Ok(false) => problems.push(format!("{key} does nothing on {target}")),
-                Ok(true) => {}
+                Err(problem) => problems.push(problem),
+                Ok(Pressed::Nothing) => problems.push(format!("{key} does nothing on {target}")),
+                Ok(Pressed::Silent) => problems.push(format!(
+                    "a screen reader hears nothing when {key} presses {target}"
+                )),
+                Ok(Pressed::Heard) => {}
             }
         }
     }
@@ -739,9 +868,10 @@ fn check_dialog(
 
 /// Opens the dialog, presses Tab `tabs` times (as many as it took to reach `target` the first
 /// time; Tab by Tab up to `stops` more when an earlier press moved it, as picking a sort moves
-/// the radio group's stop) and presses `key` on it: whether that changed anything (`true` too
-/// when it isn't there: an earlier press changed a setting the dialog shows, as Icons in the
-/// view options does to the density's buttons).
+/// the radio group's stop) and presses `key` on it: what that did ([`Pressed::Heard`] too when it
+/// isn't there: an earlier press changed a setting the dialog shows, as Icons in the view options
+/// does to the density's buttons; and when it is the choice made already, which a press leaves as
+/// it is and a screen reader reads as chosen).
 fn press_in(
     surface: &Surface,
     ws: &Entity<Workspace>,
@@ -749,11 +879,11 @@ fn press_in(
     target: &str,
     key: &'static str,
     (tabs, stops): (Option<usize>, usize),
-) -> Result<bool, String> {
+) -> Result<Pressed, String> {
     let (_, controls) = open_dialog(surface, ws, cx)
         .map_err(|problem| format!("{problem} again to press {target}"))?;
     if !controls.iter().any(|(d, _)| d == target) {
-        return Ok(true);
+        return Ok(Pressed::Heard);
     }
     for _ in 0..tabs.unwrap_or(0) {
         cx.simulate_keystrokes("tab");
@@ -763,9 +893,21 @@ fn press_in(
     let forward = std::iter::repeat_n("tab", stops + 4);
     for step in forward.chain(std::iter::repeat_n("shift-tab", 2 * stops + 8)) {
         if focus_now(cx).is_some_and(|f| f.1 == target) {
-            let before = signature(cx);
+            let chosen = Screen::read(cx)
+                .focused()
+                .is_some_and(|n| n.role() == "RadioButton" && n.toggled() == Some("True"));
+            if chosen {
+                return Ok(Pressed::Heard);
+            }
+            let before = (signature(cx), Heard::now(cx));
             press(cx, key);
-            return Ok(signature(cx) != before);
+            return Ok(if before.1.changed(&Heard::now(cx)) {
+                Pressed::Heard
+            } else if signature(cx) != before.0 {
+                Pressed::Silent
+            } else {
+                Pressed::Nothing
+            });
         }
         cx.simulate_keystrokes(step);
         cx.run_until_parked();
@@ -1052,6 +1194,7 @@ keyboard_reach_tests! {
     empty_bin_by_keyboard => "empty the Recycle Bin",
     workspaces_by_keyboard => "workspaces",
     remove_arke_by_keyboard => "remove Arke",
+    reset_settings_by_keyboard => "reset settings",
     command_palette_by_keyboard => "command palette",
     quick_look_by_keyboard => "Quick look",
     sort_flyout_by_keyboard => "sort flyout",
@@ -1070,6 +1213,7 @@ keyboard_reach_tests! {
     home_page_by_keyboard => "Home page",
     settings_page_by_keyboard => "Settings page",
     recycle_page_by_keyboard => "Recycle Bin page",
+    welcome_page_by_keyboard => "welcome page",
 }
 
 /// What in the code makes a dialog, a menu or a list: `Dialog::new("id")` gives `dialog:id`, a

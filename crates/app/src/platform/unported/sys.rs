@@ -281,6 +281,11 @@ pub(crate) fn is_network_path(_path: &Path) -> bool {
     false
 }
 
+/// The room left on the drive holding `dir`: not known here.
+pub(crate) fn free_space(_dir: &Path) -> Option<u64> {
+    None
+}
+
 /// Network paths: no mapped drives to resolve, and whether a server answers isn't known.
 pub(crate) struct SystemNetProbe;
 
@@ -333,6 +338,11 @@ pub(crate) struct ThreadSetup;
 /// Sets this thread up for the clipboard's data: nothing to set up here.
 pub(crate) fn clipboard_thread() -> ThreadSetup {
     ThreadSetup
+}
+
+/// Asks the program that put files on the clipboard for them: not asked here.
+pub(crate) fn ask_for_clipboard_files() -> Option<ThreadSetup> {
+    None
 }
 
 /// Sets this thread up for a drop's data: nothing to set up here.
@@ -418,6 +428,19 @@ pub(crate) fn remembered_redirection_policy(stored: bool) -> bool {
 
 /// Starts Arke again without RedirectionGuard: no such mitigation here, so it runs on.
 pub(crate) fn restart_unguarded(_by_policy: impl FnOnce() -> bool) -> bool {
+    false
+}
+
+/// The desktop's account's light or dark mode when Arke runs as another account: not known here.
+pub(crate) fn desktop_user_light_theme() -> Option<bool> {
+    None
+}
+
+/// Marks an Arke the installer starts; the same as on Windows, so it never reads as a path.
+pub(crate) const FROM_SETUP_ARG: &str = "--from-setup";
+
+/// Starts Arke again outside the installer: no installer here, so it runs on.
+pub(crate) fn restart_outside_setup(_from_setup: bool) -> bool {
     false
 }
 
@@ -662,6 +685,11 @@ pub(crate) fn update_jump_list(_pinned: &[PathBuf], _recent: &[PathBuf]) -> Resu
 /// The icon the system registered for files of type `ext`: none known here.
 pub(crate) fn registered_default_icon(_ext: &str) -> Option<String> {
     None
+}
+
+/// Whether the system has a thumbnail provider for files of type `ext`: none known here.
+pub(crate) fn has_thumbnail_handler(_ext: &str) -> bool {
+    false
 }
 
 /// What the system calls files of type `ext`: none known here, Arke's own names stay.

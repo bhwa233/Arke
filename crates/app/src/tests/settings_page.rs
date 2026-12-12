@@ -27,6 +27,11 @@ fn accent_hex_field_applies_complete_codes(cx: &mut TestAppContext) {
     set(cx, Accent::Color(0x8e_4ec6));
     cx.dispatch_action(crate::workspace::OpenSettings);
     cx.run_until_parked();
+    settings_category(cx, &t!("settings.appearance"));
+    // A swatch's color: the code is under "Custom", closed until it is opened.
+    assert!(cx.debug_bounds("accent-code").is_none());
+    expand_card(cx, &t!("settings.custom"));
+    assert!(cx.debug_bounds("accent-code").is_some());
     let input = read_settings(&ws, cx, |p, _| p.accent_input_for_test())
         .expect("settings page should have a hex field");
     assert_eq!(input.update(cx, |i, _| i.text().to_string()), "#8E4EC6");
@@ -132,7 +137,7 @@ fn settings_export_import_and_undo(cx: &mut TestAppContext) {
     set_density(cx, Density::Compact);
     cx.dispatch_action(crate::workspace::OpenSettings);
     cx.run_until_parked();
-    settings_category(cx, &t!("settings.about"));
+    settings_category(cx, &t!("settings.page_general"));
     expand_card(cx, &t!("backup.title"));
     press_as(cx, "Button", &t!("backup.export"));
     wait_note(cx, "export", &|n| n.starts_with(exported_prefix.as_str()));
@@ -291,10 +296,98 @@ fn an_outdated_search_service_offers_an_update(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("search-service").is_some(), "Remove stays");
 }
 
-/// Settings › Startup: while "Open folders in Arke" is on and programs running as administrator
-/// still open File Explorer, the setting's row says so with "Fix", which asks for approval again
-/// (#451, #629). Not while the setting is off, not once they reach Arke, and "Fix" can't be
-/// pressed while a prompt is up.
+/// Settings › Search › Drives: part of a name finds folders (no files) to leave out of the search,
+/// Enter takes the first, and the box is empty and ready for the next. A full path works as
+/// well; what is inside a folder left out isn't offered.
+#[gpui::test]
+fn a_folder_to_exclude_is_found_by_name(cx: &mut TestAppContext) {
+    use crate::settings::SettingsStore;
+    let fs = FakeFs::new();
+    let dir = |name: &str| Entry::new(name, EntryKind::Dir, 0, None, 0);
+    fs.insert_dir(
+        r"C:\",
+        vec![dir("Games"), dir("Work"), file("steam.txt", 1)],
+    );
+    fs.insert_dir(r"C:\Games", vec![dir("steamapps")]);
+    fs.insert_dir(r"C:\Games\steamapps", vec![dir("steamcache")]);
+    fs.insert_dir(r"C:\Games\steamapps\steamcache", vec![]);
+    fs.insert_dir(r"C:\Work", vec![file("a.txt", 1)]);
+    let shell = Arc::new(FakeShell::default());
+    let (_ws, cx) = setup_workspace_with(cx, Arc::clone(&fs), Arc::clone(&shell), r"C:\Work");
+    cx.simulate_resize(gpui::size(gpui::px(1200.), gpui::px(2400.)));
+    cx.update(|_, cx| {
+        crate::global_search::GlobalSearch::init(
+            Arc::clone(&fs) as Arc<dyn arke_core::Fs>,
+            Arc::clone(&shell) as Arc<dyn crate::shell::Shell>,
+            crate::global_search::Roots::Fixed(vec![PathBuf::from(r"C:\")]),
+            None,
+            cx,
+        );
+        SettingsStore::global(cx).update(cx, |s, cx| s.update(|st| st.global_search = true, cx));
+    });
+    cx.dispatch_action(crate::workspace::OpenSettings);
+    cx.run_until_parked();
+    settings_category(cx, &t!("settings.search"));
+    let until = |cx: &mut VisualTestContext, what: &str, ok: &dyn Fn(&mut App) -> bool| {
+        let deadline = std::time::Instant::now() + Duration::from_secs(20);
+        while !cx.update(|_, cx| ok(cx)) {
+            assert!(std::time::Instant::now() < deadline, "{what}");
+            cx.run_until_parked();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    };
+    until(cx, "the index", &|cx| {
+        crate::global_search::GlobalSearch::local_service(cx)
+            .is_some_and(|s| s.status().count.is_some() && s.status().scanning.is_none())
+    });
+    let found = |cx: &mut VisualTestContext, folder: &str| {
+        let (place, name) = folder.rsplit_once('\\').unwrap();
+        let button = format!("{name}, {}", t!("settings.index_hot_exclude"));
+        let screen = super::screen::Screen::read(cx);
+        screen
+            .find(&button)
+            .is_some_and(|b| b.description().trim_end_matches('\\') == place)
+    };
+
+    click_drawn(cx, "exclude-folder");
+    let offered = |cx: &mut VisualTestContext, folder: &str| {
+        let deadline = std::time::Instant::now() + Duration::from_secs(20);
+        while !found(cx, folder) {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "{folder} isn't offered"
+            );
+            std::thread::sleep(Duration::from_millis(5));
+            cx.run_until_parked();
+        }
+    };
+    cx.simulate_input("steam");
+    offered(cx, r"C:\Games\steamapps\steamcache");
+    assert!(found(cx, r"C:\Games\steamapps"));
+    assert!(!found(cx, r"C:\steam.txt"), "folders only");
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    let excluded = settings(cx).search_excluded;
+    assert_eq!(excluded, [PathBuf::from(r"C:\Games\steamapps")]);
+    assert!(!found(cx, r"C:\Games\steamapps\steamcache"), "emptied");
+
+    // The keyboard is still in the box. What is inside the one left out isn't offered; a full
+    // path is.
+    cx.simulate_input(r"C:\Games\steamapps\steamcache");
+    cx.run_until_parked();
+    assert!(!found(cx, r"C:\Games\steamapps\steamcache"));
+    cx.simulate_keystrokes("ctrl-a");
+    cx.simulate_input(r"C:\Work");
+    offered(cx, r"C:\Work");
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    assert_eq!(settings(cx).search_excluded.len(), 2);
+}
+
+/// Settings › Integration: while "Open folders in Arke" is on and programs running as
+/// administrator still open File Explorer, the setting's row says so with "Fix", which asks for
+/// approval again (#451, #629). Not while the setting is off, not once they reach Arke, and "Fix"
+/// can't be pressed while a prompt is up.
 #[gpui::test]
 fn admin_programs_line_offers_a_fix_while_the_setting_is_on(cx: &mut TestAppContext) {
     use crate::platform::takeover::{
@@ -312,7 +405,7 @@ fn admin_programs_line_offers_a_fix_while_the_setting_is_on(cx: &mut TestAppCont
     let jobs = cx.update(|_, cx| set_admin_programs_for_test(missing, cx));
     cx.dispatch_action(crate::workspace::OpenSettings);
     cx.run_until_parked();
-    settings_category(cx, &t!("settings.startup"));
+    settings_category(cx, &t!("settings.page_integration"));
     cx.run_until_parked();
     assert!(!settings(cx).open_folders_in_arke, "off by default");
     assert!(
@@ -412,6 +505,9 @@ fn the_report_card_copies_the_support_address(cx: &mut TestAppContext) {
     cx.dispatch_action(crate::workspace::OpenSettings);
     cx.run_until_parked();
     settings_category(cx, &t!("settings.about"));
+    // The report is there already: written in the background, it would move the button when it
+    // comes in.
+    cx.update(|_, cx| Workspace::set_report_text_for_test("report".to_owned(), cx));
     expand_card(cx, &t!("report.title"));
     let copy = cx
         .debug_bounds("report-email-copy")
@@ -598,16 +694,15 @@ fn uninstall_asked(cx: &mut VisualTestContext) -> Option<bool> {
     Some(ticked)
 }
 
-/// The first-run card stays in the bottom right while it slides in: the slide sets `left` and
-/// `top`, which on the placed box itself pinned it to the top left, as tall as the window (tests run
-/// with motion off, which hid it).
+/// The note after a first run's Get started stays in the bottom right while it slides in: the
+/// slide sets `left` and `top`, which on the placed box itself pinned such a card to the top left,
+/// as tall as the window (tests run with motion off, which hid it).
 #[gpui::test]
-fn first_run_card_stays_in_the_corner_with_motion_on(cx: &mut TestAppContext) {
+fn welcome_tip_stays_in_the_corner_with_motion_on(cx: &mut TestAppContext) {
     use crate::settings::SettingsStore;
     let fs = FakeFs::new();
     fs.insert_dir(r"C:\o", vec![file("a.txt", 1)]);
     let (_ws, cx) = setup_workspace(cx, fs, r"C:\o");
-    crate::motion::force_for_test(true);
     cx.simulate_resize(gpui::size(gpui::px(1600.), gpui::px(1000.)));
     cx.update(|_, cx| {
         SettingsStore::global(cx).update(cx, |s, cx| {
@@ -615,10 +710,16 @@ fn first_run_card_stays_in_the_corner_with_motion_on(cx: &mut TestAppContext) {
             cx.notify();
         });
     });
+    cx.run_until_parked();
+    let bounds = cx
+        .debug_bounds("welcome-start")
+        .expect("a first run opens the welcome page");
+    crate::motion::force_for_test(true);
+    cx.simulate_click(bounds.center(), gpui::Modifiers::none());
     for wait in [0, 50, 400] {
         cx.executor().advance_clock(Duration::from_millis(wait));
         cx.run_until_parked();
-        let b = cx.debug_bounds("welcome").expect("the card is drawn");
+        let b = cx.debug_bounds("welcome-tip").expect("the note is drawn");
         assert!(
             b.origin.x > gpui::px(1000.)
                 && b.origin.y > gpui::px(100.)
@@ -629,31 +730,9 @@ fn first_run_card_stays_in_the_corner_with_motion_on(cx: &mut TestAppContext) {
     crate::motion::force_for_test(false);
 }
 
-/// "Skip setup" closes the guide for good without adding anything.
-#[gpui::test]
-fn first_run_card_can_be_dismissed(cx: &mut TestAppContext) {
-    use crate::settings::SettingsStore;
-    let fs = FakeFs::new();
-    fs.insert_dir(r"C:\o", vec![file("a.txt", 1)]);
-    let (_ws, cx) = setup_workspace(cx, fs, r"C:\o");
-    cx.update(|_, cx| {
-        SettingsStore::global(cx).update(cx, |s, cx| {
-            s.set_first_run_for_test(true);
-            cx.notify();
-        });
-    });
-    cx.run_until_parked();
-    let bounds = cx.debug_bounds("welcome-skip").expect("the card is shown");
-    cx.simulate_click(bounds.center(), gpui::Modifiers::none());
-    cx.run_until_parked();
-    let s = settings(cx);
-    assert!(!s.start_menu && !s.autostart && s.start_menu_offered);
-    assert!(s.onboarding_done, "not shown again on this first run");
-    assert!(cx.debug_bounds("welcome").is_none());
-}
-
-/// Settings › Files › Copy and move: the dropdown for a drag with no key held opens on the current
-/// choice, and picking the other one changes the setting (the store writes it to disk).
+/// Settings › File operations › Copy and move: the dropdown for a drag with no key held opens on
+/// the current choice, and picking the other one changes the setting (the store writes it to
+/// disk).
 #[gpui::test]
 fn the_drag_default_dropdown_shows_and_changes_the_setting(cx: &mut TestAppContext) {
     use crate::explorer::drop_policy::DragDefault;
@@ -661,7 +740,7 @@ fn the_drag_default_dropdown_shows_and_changes_the_setting(cx: &mut TestAppConte
     let fs = FakeFs::new();
     fs.insert_dir(r"C:\o", vec![file("a.txt", 1)]);
     let (ws, cx) = setup_workspace(cx, fs, r"C:\o");
-    // Tall enough that the whole Files page is in view.
+    // Tall enough that the whole File operations page is in view.
     cx.simulate_resize(gpui::size(gpui::px(1200.), gpui::px(4000.)));
     cx.update(|_, cx| {
         SettingsStore::global(cx).update(cx, |s, cx| {
@@ -670,7 +749,7 @@ fn the_drag_default_dropdown_shows_and_changes_the_setting(cx: &mut TestAppConte
     });
     cx.dispatch_action(crate::workspace::OpenSettings);
     cx.run_until_parked();
-    settings_category(cx, &t!("settings.files"));
+    settings_category(cx, &t!("settings.page_file_ops"));
     cx.run_until_parked();
     let cursor = |cx: &mut VisualTestContext| {
         read_settings(&ws, cx, |p, _| p.dropdown_cursor_for_test())
@@ -680,7 +759,7 @@ fn the_drag_default_dropdown_shows_and_changes_the_setting(cx: &mut TestAppConte
 
     let button = cx
         .debug_bounds("drag-default")
-        .expect("the drag dropdown is drawn on the Files page");
+        .expect("the drag dropdown is drawn on the File operations page");
     cx.simulate_click(button.center(), gpui::Modifiers::none());
     cx.run_until_parked();
     assert_eq!(cursor(cx), (1, false), "the list opens on \"Always copy\"");

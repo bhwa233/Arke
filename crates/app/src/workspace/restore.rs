@@ -57,6 +57,9 @@ impl Workspace {
             let saved = session.tabs.remove(ix);
             if let Some(tab) = self.tabs.get_mut(self.active) {
                 tab.pinned |= saved.pinned;
+                if tab.pinned && tab.name.is_none() {
+                    tab.name = saved.name;
+                }
             }
             if let Some(shown) = session.workspace.as_mut() {
                 if shown.tabs.contains(&ix) {
@@ -139,6 +142,7 @@ impl Workspace {
             }
             if let Some(tab) = self.tabs.get_mut(tab_ix) {
                 tab.pinned = saved.pinned;
+                tab.name = saved.name.clone().filter(|_| saved.pinned);
                 tab.synced = saved.synced && tab.is_split();
             }
             ids.push(self.tabs.get(tab_ix).map(|t| t.id));

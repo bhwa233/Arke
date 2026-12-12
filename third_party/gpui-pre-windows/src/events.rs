@@ -37,6 +37,13 @@ pub(crate) const WM_GPUI_DISPLAYS_CHANGED: u32 = WM_USER + 10;
 
 const SIZE_MOVE_LOOP_TIMER_ID: usize = 1;
 
+/// Arke: `WM_APPCOMMAND` and the parts of its `lparam` (`GET_DEVICE_LPARAM`, `GET_APPCOMMAND_LPARAM`).
+const WM_APPCOMMAND_MSG: u32 = 0x0319;
+const APPCOMMAND_DEVICE_MASK: u32 = 0xF000;
+const APPCOMMAND_DEVICE_KEY: u32 = 0;
+const APPCOMMAND_BACK: u32 = 1;
+const APPCOMMAND_FORWARD: u32 = 2;
+
 /// zed#63821: height of the border DWM draws along the top edge of a window. It
 /// is one physical pixel at every DPI, which is why this is not scaled.
 const TOP_BORDER_HEIGHT: u32 = 1;
@@ -171,6 +178,10 @@ impl WindowsWindowInner {
             WM_SYSKEYUP => self.handle_syskeyup_msg(wparam, lparam),
             WM_KEYUP => self.handle_keyup_msg(wparam, lparam),
             WM_CHAR => self.handle_char_msg(wparam),
+            // Arke: clipboard managers that paste by sending `WM_PASTE` (see `handle_paste_msg`).
+            WM_PASTE => self.handle_paste_msg(),
+            // Arke: Browser Back / Forward sent by gesture and mouse software (see `handle_appcommand_msg`).
+            WM_APPCOMMAND_MSG => self.handle_appcommand_msg(lparam),
             WM_IME_STARTCOMPOSITION => self.handle_ime_position(handle),
             WM_IME_COMPOSITION => self.handle_ime_composition(handle, lparam),
             WM_SETCURSOR => self.handle_set_cursor(handle, lparam),
@@ -356,6 +367,14 @@ impl WindowsWindowInner {
     }
 
     fn handle_destroy_msg(&self, handle: HWND) -> Option<isize> {
+        // Arke: the registered drop target holds this window's state, renderer and GPU memory
+        // included, and OLE lets go of it only if told while the window still exists. A window
+        // closed from its title bar was gone by the time upstream told it (when the app drops
+        // the window), so each one kept some 90 MB of GPU memory for as long as the app ran.
+        // Popups take no drops (see `WindowsWindow::new`).
+        if !self.popup {
+            unsafe { windows::Win32::System::Ole::RevokeDragDrop(handle) }.log_err();
+        }
         let callback = { self.state.callbacks.close.take() };
         // Re-enable parent window if this was a modal dialog
         if let Some(parent_hwnd) = self.parent_hwnd {
@@ -451,6 +470,16 @@ impl WindowsWindowInner {
                 .hovered_status_change
                 .set(Some(callback));
         }
+        // Tell the window too: Windows sends no move once the pointer is out, so what the pointer
+        // was resting on (a hover, a popup open for it) would stay as it was.
+        if let Some(mut func) = self.state.callbacks.input.take() {
+            let _ = func(PlatformInput::MouseExited(MouseExitEvent {
+                position: self.state.mouse_position.get(),
+                pressed_button: None,
+                modifiers: current_modifiers(),
+            }));
+            self.state.callbacks.input.set(Some(func));
+        }
 
         Some(0)
     }
@@ -521,6 +550,51 @@ impl WindowsWindowInner {
         });
 
         Some(0)
+    }
+
+    /// Arke: `WM_PASTE` (what a clipboard manager sends to paste an item it just put on the
+    /// clipboard, instead of typing Ctrl+V) is delivered as a Ctrl+V key press, so the focused
+    /// element pastes as it does for the keyboard: text in a text box, files in the file list.
+    /// Without this, `DefWindowProc` drops it, since the window has no edit control.
+    fn handle_paste_msg(&self) -> Option<isize> {
+        let mut func = self.state.callbacks.input.take()?;
+        func(PlatformInput::KeyDown(KeyDownEvent {
+            keystroke: paste_keystroke(),
+            is_held: false,
+            prefer_character_input: false,
+        }));
+        self.state.callbacks.input.set(Some(func));
+        Some(0)
+    }
+
+    /// Arke: `WM_APPCOMMAND` with `APPCOMMAND_BROWSER_BACKWARD` / `APPCOMMAND_BROWSER_FORWARD`,
+    /// which gesture and mouse software send instead of a key or a side button, is delivered as
+    /// the `back` / `forward` key (what `VK_BROWSER_BACK` / `VK_BROWSER_FORWARD` already are).
+    /// A command that came from the keyboard is left alone: its `WM_KEYDOWN` was delivered
+    /// already, and handling both would step twice.
+    fn handle_appcommand_msg(&self, lparam: LPARAM) -> Option<isize> {
+        let hi = u32::from(lparam.hiword());
+        if hi & APPCOMMAND_DEVICE_MASK == APPCOMMAND_DEVICE_KEY {
+            return None;
+        }
+        let key = match hi & !APPCOMMAND_DEVICE_MASK {
+            APPCOMMAND_BACK => "back",
+            APPCOMMAND_FORWARD => "forward",
+            _ => return None,
+        };
+        let mut func = self.state.callbacks.input.take()?;
+        func(PlatformInput::KeyDown(KeyDownEvent {
+            keystroke: Keystroke {
+                modifiers: Modifiers::default(),
+                key: key.to_string(),
+                key_char: None,
+            },
+            is_held: false,
+            prefer_character_input: false,
+        }));
+        self.state.callbacks.input.set(Some(func));
+        // TRUE: the command was handled.
+        Some(1)
     }
 
     fn handle_mouse_activate_msg(&self, lparam: LPARAM) -> isize {
@@ -738,7 +812,15 @@ impl WindowsWindowInner {
         wparam: WPARAM,
         lparam: LPARAM,
     ) -> Option<isize> {
-        let modifiers = current_modifiers();
+        let mut modifiers = current_modifiers();
+        // Arke: a pinch on a touchpad that Direct Manipulation didn't take reaches the window as
+        // a wheel message with `MK_CONTROL` in its key state and no real Ctrl key down, so the
+        // thread's key state (`current_modifiers`) says no Ctrl and the app scrolled instead of
+        // zooming. Believe the message's own key state too (as Windows does for Ctrl+wheel).
+        // Redo this when gpui-pre-windows is upgraded, until upstream has it.
+        if u32::from(wparam.loword()) & MK_CONTROL.0 != 0 {
+            modifiers.control = true;
+        }
 
         let Some(mut func) = self.state.callbacks.input.take() else {
             return Some(1);
@@ -1079,12 +1161,18 @@ impl WindowsWindowInner {
         self.state.active.set(activated);
         self.update_top_border();
 
+        // Arke: noted as told only when it was; a borrowed adapter is told on the next tree
+        // update instead (`a11y_tree_update`).
         let events = self
             .state
             .a11y
             .try_borrow_mut()
             .ok()
-            .and_then(|mut a11y| a11y.as_mut()?.adapter.update_window_focus_state(activated));
+            .and_then(|mut a11y| {
+                let a11y = a11y.as_mut()?;
+                a11y.told_focused = activated;
+                a11y.adapter.update_window_focus_state(activated)
+            });
         if let Some(events) = events {
             events.raise();
         }
@@ -1573,12 +1661,14 @@ impl WindowsWindowInner {
                     .context("unable to get system appearance when handling ImmersiveColorSet")
                     .log_err()?;
 
-                if new_appearance != self.state.appearance.get() {
-                    self.state.appearance.set(new_appearance);
-                    let mut callback = self.state.callbacks.appearance_changed.take()?;
+                let changed = new_appearance != self.state.appearance.get();
+                self.state.appearance.set(new_appearance);
+                // Arke: also when only the accent color changed, which this message reports too.
+                let mut callback = self.state.callbacks.appearance_changed.take()?;
 
-                    callback();
-                    self.state.callbacks.appearance_changed.set(Some(callback));
+                callback();
+                self.state.callbacks.appearance_changed.set(Some(callback));
+                if changed {
                     // zed#63821: keeps the dark frame the Windows 10 top border needs.
                     configure_dwm_dark_mode(handle, new_appearance, self.needs_win10_top_border());
                 }
@@ -1916,6 +2006,16 @@ where
             let keystroke = parse_normal_key(vkey, lparam, modifiers)?;
             Some(f(keystroke.0, keystroke.1))
         }
+    }
+}
+
+/// The key press `WM_PASTE` stands for. It carries its own modifiers: the key state of the
+/// thread isn't Ctrl-down when a program only sent the message.
+fn paste_keystroke() -> Keystroke {
+    Keystroke {
+        modifiers: Modifiers::control(),
+        key: "v".to_string(),
+        key_char: None,
     }
 }
 
@@ -2290,9 +2390,18 @@ fn notify_frame_changed(handle: HWND) {
 
 #[cfg(test)]
 mod tests {
-    use super::{in_client_area, is_resize_border, mouse_activate_answer};
+    use super::{in_client_area, is_resize_border, mouse_activate_answer, paste_keystroke};
     use windows::Win32::Foundation::{POINT, RECT};
     use windows::Win32::UI::WindowsAndMessaging::*;
+
+    /// `WM_PASTE` is the key press Ctrl+V: that is what Arke's paste bindings match.
+    #[test]
+    fn wm_paste_is_ctrl_v() {
+        let keystroke = paste_keystroke();
+        assert_eq!(keystroke.key, "v");
+        assert!(keystroke.modifiers.control);
+        assert!(!keystroke.modifiers.shift && !keystroke.modifiers.alt);
+    }
 
     /// #658: the frame left, right and below a window without the system title bar (outside the
     /// client area) is left to the system, which answers the resize borders there; the app's

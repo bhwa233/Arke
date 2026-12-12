@@ -207,6 +207,19 @@ fn clicking_away_closes_the_menu(cx: &mut TestAppContext) {
     );
 }
 
+/// #1121: a click on the address bar's blank end shows the path selected, and Ctrl+C copies it.
+#[gpui::test]
+fn a_click_on_the_address_bar_then_ctrl_c_copies_it(cx: &mut TestAppContext) {
+    let (_view, cx) = rename_setup(cx);
+    let blank = cx.debug_bounds("path-blank").expect("the bar's blank end");
+    cx.simulate_click(blank.center(), Modifiers::none());
+    cx.run_until_parked();
+    assert!(super::path_bar::editing_path(cx));
+    cx.simulate_keystrokes("ctrl-c");
+    cx.run_until_parked();
+    assert_eq!(clipboard(cx).as_deref(), Some(r"C:\r"));
+}
+
 /// The address bar: its own menu while showing the breadcrumbs, the edit menu while typing.
 #[gpui::test]
 fn address_bar_edit_menu_only_while_editing(cx: &mut TestAppContext) {
@@ -360,6 +373,9 @@ fn settings_field_edit_menu_from_the_keyboard(cx: &mut TestAppContext) {
     cx.simulate_resize(gpui::size(gpui::px(1200.), gpui::px(900.)));
     cx.dispatch_action(crate::workspace::OpenSettings);
     cx.run_until_parked();
+    // Appearance, where the accent's hex field is.
+    settings_category(cx, &rust_i18n::t!("settings.appearance"));
+    expand_card(cx, &rust_i18n::t!("settings.custom"));
     let input = read_settings(&ws, cx, |p, _| p.accent_input_for_test()).expect("hex field");
     let hex = text(&input, cx);
     cx.update(|window, cx| {

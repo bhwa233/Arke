@@ -141,6 +141,15 @@ impl Sections {
 /// Slots taken by one row of tiles when grouping in grid view (a header takes one).
 pub(crate) const TILE_SLOTS: usize = 4;
 
+/// How tall one slot of the grouped grid is, for tiles `tile_h` tall: a quarter of the tile, in
+/// whole pixels. The list lays its slots out at whole-pixel heights; a fraction here (a tile 245
+/// px tall at 125%, 61.25 px a slot) made a marquee's box drift up from what it covered, by a
+/// quarter pixel a slot, a row and more far down a long folder (#1182). Drawing, the list and the
+/// marquee all go by this.
+pub(crate) fn slot_height(tile_h: gpui::Pixels) -> gpui::Pixels {
+    (tile_h / TILE_SLOTS as f32).floor().max(gpui::px(1.))
+}
+
 /// One slot of the grouped grid.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Slot {
@@ -366,7 +375,9 @@ fn group_of(entry: &Entry, column: SortColumn, folders_apart: bool, today: Today
     match column {
         SortColumn::Name => name_group(entry),
         SortColumn::Modified => date_group(entry.modified, today),
-        SortColumn::Type => arke_core::format::type_label(entry),
+        // By Dimensions too: pixel counts arrive in the background, so sections can't be made from
+        // them without regrouping as they come; the sections are the pictures' types instead.
+        SortColumn::Type | SortColumn::Dimensions => arke_core::format::type_label(entry),
         SortColumn::Size => size_group(entry),
         SortColumn::Created => date_group(entry.created, today),
         SortColumn::Extension => match entry.extension() {
@@ -510,7 +521,7 @@ impl Explorer {
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         let tile_h = self.tile().h;
-        let slot_h = tile_h / TILE_SLOTS as f32;
+        let slot_h = slot_height(tile_h);
         let first = range.start;
         let mut wanted: Vec<(usize, usize)> = Vec::new();
         for slot in range.clone() {

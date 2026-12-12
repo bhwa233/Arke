@@ -1711,6 +1711,7 @@ impl Window {
                 is_minimizable,
                 focus,
                 show,
+                maximized: matches!(window_bounds, WindowBounds::Maximized(_)),
                 display_id,
                 window_min_size,
                 app_id: app_id.clone(),
@@ -1738,10 +1739,6 @@ impl Window {
         let appearance = platform_window.appearance();
         let text_system = Rc::new(WindowTextSystem::new(cx.text_system().clone()));
         let invalidator = WindowInvalidator::new(handle.window_id());
-        let active = Rc::new(Cell::new(platform_window.is_active()));
-        let visibility = platform_window.visibility();
-        #[cfg(feature = "profiler")]
-        profiler::journal::record_window_visibility(handle.window_id(), visibility);
         let hovered = Rc::new(Cell::new(platform_window.is_hovered()));
         let needs_present = Rc::new(Cell::new(false));
         let scene_animation_interval = Rc::new(Cell::new(None::<Duration>));
@@ -1751,12 +1748,6 @@ impl Window {
         platform_window
             .request_decorations(window_decorations.unwrap_or(WindowDecorations::Server));
         platform_window.set_background_appearance(window_background);
-
-        match window_bounds {
-            WindowBounds::Fullscreen(_) => platform_window.toggle_fullscreen(),
-            WindowBounds::Maximized(_) => platform_window.zoom(),
-            WindowBounds::Windowed(_) => {}
-        }
 
         let accessibility_force_disabled = cx.accessibility_force_disabled;
         let a11y_active_flag = Arc::new(AtomicBool::new(false));
@@ -1883,6 +1874,22 @@ impl Window {
                 })
                 .detach();
         }
+
+        // Arke: a platform that waits for the accessibility adapter before showing the window
+        // (Windows) shows it now, so a screen reader that asks as the window appears finds the
+        // adapter, not a bare window it then ignores; the state read below is the shown window's.
+        platform_window.show_deferred();
+
+        match window_bounds {
+            WindowBounds::Fullscreen(_) => platform_window.toggle_fullscreen(),
+            WindowBounds::Maximized(_) => platform_window.zoom(),
+            WindowBounds::Windowed(_) => {}
+        }
+
+        let active = Rc::new(Cell::new(platform_window.is_active()));
+        let visibility = platform_window.visibility();
+        #[cfg(feature = "profiler")]
+        profiler::journal::record_window_visibility(handle.window_id(), visibility);
 
         platform_window.on_close(Box::new({
             let window_id = handle.window_id();
@@ -6182,6 +6189,13 @@ impl Window {
         self.last_input_modality = match &event {
             PlatformInput::KeyDown(_) => InputModality::Keyboard,
             PlatformInput::MouseMove(_) | PlatformInput::MouseDown(_) => InputModality::Mouse,
+            // A drag from another program moves the pointer too, without mouse moves of this
+            // window's own: else a drop right after typing hovers nothing and lands nowhere.
+            PlatformInput::FileDrop(
+                FileDropEvent::Entered { .. }
+                | FileDropEvent::Pending { .. }
+                | FileDropEvent::Submit { .. },
+            ) => InputModality::Mouse,
             PlatformInput::Touch(_) => InputModality::Touch,
             _ => self.last_input_modality,
         };

@@ -77,7 +77,7 @@ pub struct OpenRequest<'a> {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Opened {
     /// The textures' size: the picture's display size (its pixel aspect ratio applied), fitted
-    /// within the request's maximum.
+    /// within the request's maximum. 0 (with `height` and no handles) for an audio file.
     pub width: u32,
     /// See `width`.
     pub height: u32,
@@ -308,15 +308,21 @@ impl Player {
             _com: com,
         };
         player.wait_for_metadata()?;
-        player.native = player.native_size()?;
-        let (width, height) = player.display_size()?;
-        player.width = width;
-        player.height = height;
-        let handles = player.make_ring()?;
         // SAFETY: plain getters on the engine.
         let duration = unsafe { player.engine.GetDuration() };
         // SAFETY: as above.
         let has_audio = unsafe { player.engine.HasAudio() }.as_bool();
+        // An audio file has no picture: the engine reports no size (or fails to). It plays all the
+        // same, with no textures; the sizes in the answer are 0 to tell Arke so.
+        player.native = player.native_size().unwrap_or((0, 0));
+        let (width, height, handles) = if has_audio && player.native == (0, 0) {
+            (0, 0, Vec::new())
+        } else {
+            let (width, height) = player.display_size()?;
+            player.width = width;
+            player.height = height;
+            (width, height, player.make_ring()?)
+        };
         let opened = Opened {
             width,
             height,
@@ -609,6 +615,10 @@ impl Player {
             )
         };
         if hr.0 != 0 {
+            return None;
+        }
+        // Audio only: nothing to copy, the host reports the position instead.
+        if self.ring.is_empty() && self.native == (0, 0) {
             return None;
         }
         self.follow_size();

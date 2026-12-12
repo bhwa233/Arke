@@ -5,8 +5,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use gpui::{
-    AnimationExt, AnyElement, App, ClickEvent, Context, DragMoveEvent, Entity, Focusable as _,
-    MouseButton, MouseDownEvent, Pixels, SharedString, Subscription, Window, div, prelude::*, svg,
+    AnimationExt, AnyElement, App, ClickEvent, Context, DragMoveEvent, Entity, FocusHandle,
+    Focusable as _, MouseButton, MouseDownEvent, Pixels, SharedString, Subscription, Window, div,
+    prelude::*, svg,
 };
 use rust_i18n::t;
 
@@ -170,7 +171,8 @@ impl Sidebar {
 
     /// Pins section: the "Favorites" heading, then what it owns (#648): the draggable tiles, and
     /// the list below them: favorites whose name doesn't fit on a tile (#174), then the pinned
-    /// folders.
+    /// folders. `rule`: something is drawn above the heading, so a rule sets it apart; `offset`:
+    /// where its rows start in the list they are drawn in.
     #[expect(
         clippy::too_many_lines,
         reason = "the heading, the tiles and the list, each with its drops, read top to bottom"
@@ -178,14 +180,17 @@ impl Sidebar {
     pub(super) fn render_pins(
         &self,
         current: Option<&Path>,
+        rule: bool,
+        offset: usize,
         cx: &mut Context<Self>,
     ) -> (Vec<AnyElement>, Option<usize>) {
+        let renaming = self.favorite_rename.is_some();
         let settings = &SettingsStore::global(cx).read(cx).settings;
         let pinned = settings.pinned.clone();
         let recycle_pinned = settings.recycle_pinned;
-        let home_hidden = settings.is_hidden(SidebarSection::Home);
-        // Collapsed, Favorites keeps only its heading: the tiles go with the list (#648).
-        let collapsed = settings.is_collapsed(SidebarSection::Favorites);
+        // Collapsed, Favorites keeps only its heading: the tiles go with the list (#648). While a
+        // favorite is renamed it is drawn open, so the box shows (Rename from Home, #795).
+        let collapsed = settings.is_collapsed(SidebarSection::Favorites) && !renaming;
         // Hidden (#323, #463): Favorites takes its tiles and its list (with the Recycle Bin) with
         // it; hiding Home only removes the Home row. The Shelf has its own switch.
         let list_hidden = settings.is_hidden(SidebarSection::Favorites);
@@ -271,6 +276,12 @@ impl Sidebar {
                 &mut pinned_rows,
                 cx,
             );
+            // Shift+Alt with the arrows moves it in the list, as a drag does (#836).
+            self.keys.set_pin(
+                &super::tree::tree_key(true, 0, path),
+                path,
+                PinSlot::List(ix),
+            );
             // The list row itself (not its expanded children) is draggable: reorder or drop onto tiles.
             let row = pinned_rows.remove(row_at);
             pinned_rows.insert(row_at, self.pin_list_row(ix, path, label, row, cx));
@@ -318,8 +329,8 @@ impl Sidebar {
         }
         if heading {
             // Under the Home row a rule sets Favorites apart from it, as above the other sections;
-            // with Home hidden nothing is above the heading, so no rule.
-            if !home_hidden {
+            // with nothing above the heading (Home hidden, or the first in its list), no rule.
+            if rule {
                 out.push(section_rule(section_id(SidebarSection::Favorites).0));
             }
             out.push(
@@ -368,7 +379,7 @@ impl Sidebar {
             self.grid_height.set(None);
         } else {
             // Set before drawing the grid, which keeps the rows under it still by its index.
-            self.tiles_item.set(start);
+            self.tiles_item.set(offset + start);
             out.push(self.render_tile_grid(tiles, tile_count, layout, cx));
         }
         // Where a tile dropped into the list lands (first of the pinned folders), so the block
@@ -448,6 +459,15 @@ impl Sidebar {
                 t!("sidebar.open_in_new_tab").to_string().into(),
                 SidebarAction::OpenRecycleInNewTab,
             ),
+            // Asked first, exactly as the page's own buttons do (#679).
+            (
+                t!("recycle.restore_all").to_string().into(),
+                SidebarAction::RestoreAllRecycled,
+            ),
+            (
+                t!("recycle.empty_bin").to_string().into(),
+                SidebarAction::EmptyRecycleBin,
+            ),
             (
                 t!("sidebar.remove_favorite").to_string().into(),
                 SidebarAction::SetRecyclePinned(false),
@@ -517,6 +537,9 @@ impl Sidebar {
                 open: std::rc::Rc::new(|this, window, cx| this.open_recycle(false, window, cx)),
                 expand: None,
                 menu: Some(std::rc::Rc::new(move |_, _| row_menu.clone())),
+                // It always sits last in the list: Shift+Alt with the arrows doesn't move it.
+                pin: None,
+                section: None,
             },
             self.workspace.clone(),
         )
@@ -547,6 +570,9 @@ pub(in crate::workspace) struct FavoriteRename {
     /// Its name without one of its own; typing it (or nothing) brings it back.
     default: String,
     input: Entity<TextInput>,
+    /// Started with F2 in the sidebar: the keyboard goes back there after (`rename_returns_to`).
+    /// Otherwise to the folder or page shown.
+    back: Option<FocusHandle>,
     _subscriptions: [Subscription; 2],
 }
 
@@ -724,6 +750,7 @@ impl Workspace {
                 path: path.to_path_buf(),
                 default,
                 input,
+                back: None,
                 _subscriptions: subscriptions,
             });
         });
@@ -746,18 +773,38 @@ impl Workspace {
                 cx,
             );
         });
-        self.focus_active(window, cx);
+        self.focus_back(rename.back.as_ref(), window, cx);
         cx.notify();
     }
 
     fn cancel_favorite_rename(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self
-            .sidebar
-            .update(cx, |s, _| s.favorite_rename.take().is_some())
-        {
+        if let Some(rename) = self.sidebar.update(cx, |s, _| s.favorite_rename.take()) {
             self.end_rename_peek(cx);
-            self.focus_active(window, cx);
+            self.focus_back(rename.back.as_ref(), window, cx);
             cx.notify();
+        }
+    }
+
+    /// The favorite being renamed gives the keyboard back to `back` once done (F2 in the sidebar).
+    pub(in crate::workspace) fn rename_returns_to(&self, back: FocusHandle, cx: &mut App) {
+        self.sidebar.update(cx, |s, _| {
+            if let Some(rename) = s.favorite_rename.as_mut() {
+                rename.back = Some(back);
+            }
+        });
+    }
+
+    /// After a rename: the keyboard goes back to the sidebar when F2 there started it, otherwise
+    /// to the folder or page shown.
+    fn focus_back(
+        &mut self,
+        back: Option<&FocusHandle>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match back {
+            Some(back) => window.focus(back, cx),
+            None => self.focus_active(window, cx),
         }
     }
 }

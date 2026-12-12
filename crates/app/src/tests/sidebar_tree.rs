@@ -677,3 +677,92 @@ fn a_drives_usage_bar_stays_inside_its_row(cx: &mut TestAppContext) {
         );
     }
 }
+
+/// Opens `work` and, under it, `reports` in the tree (`reports` has `2026` in it).
+fn open_work_and_reports(ws: &Entity<Workspace>, cx: &mut VisualTestContext) {
+    settle(cx, "the drive opens to work", |cx| {
+        expanded(ws, cx, r"C:\") && shows(cx, "work")
+    });
+    click_chevron(cx, r"chev-1-C:\work");
+    settle(cx, "work lists reports", |cx| shows(cx, "reports"));
+    click_chevron(cx, r"chev-2-C:\work\reports");
+    settle(cx, "reports lists 2026", |cx| shows(cx, "2026"));
+}
+
+/// The subfolders the tree has listed for `dir`.
+fn listed(ws: &Entity<Workspace>, cx: &mut VisualTestContext, dir: &str) -> Option<Vec<PathBuf>> {
+    ws.update(cx, |ws, cx| {
+        ws.sidebar()
+            .read(cx)
+            .tree()
+            .children(Path::new(dir))
+            .cloned()
+            .flatten()
+            .map(|list| list.to_vec())
+    })
+}
+
+/// #914: a folder deleted with Arke, with things in it, leaves the tree at once, with what the
+/// tree had open under it.
+#[gpui::test]
+fn a_folder_deleted_in_arke_leaves_the_tree(cx: &mut TestAppContext) {
+    let (ws, cx) = window(cx);
+    let view = ws.update(cx, |ws, _| ws.active_view().clone());
+    open_work_and_reports(&ws, cx);
+    assert!(expanded(&ws, cx, r"C:\work\reports"));
+
+    cx.update(|window, cx| {
+        view.update(cx, |v, cx| {
+            v.delete_dropped(vec![PathBuf::from(r"C:\work\reports")], true, window, cx);
+        });
+    });
+    settle(cx, "reports leaves the tree", |cx| !shows(cx, "reports"));
+    assert!(!shows(cx, "2026"), "nor does what was under it");
+    assert!(!expanded(&ws, cx, r"C:\work\reports"));
+    assert_eq!(listed(&ws, cx, r"C:\work\reports"), None);
+    assert_eq!(listed(&ws, cx, r"C:\work"), Some(Vec::new()));
+    assert!(expanded(&ws, cx, r"C:\work"), "its parent stays open");
+}
+
+/// #914: a folder another program deletes or makes leaves or joins the tree as the watcher
+/// reports it, the new one in its place in the order.
+#[gpui::test]
+fn folders_made_and_deleted_outside_arke_follow_in_the_tree(cx: &mut TestAppContext) {
+    let fs = fs();
+    let (ws, cx) = window_at(cx, Arc::clone(&fs), r"C:\work");
+    open_work_and_reports(&ws, cx);
+
+    fs.add_entry(Path::new(r"C:\work"), dir("alpha"));
+    fs.emit_changed(Path::new(r"C:\work"), &["alpha"]);
+    settle(cx, "alpha joins the tree", |cx| shows(cx, "alpha"));
+    assert_eq!(
+        listed(&ws, cx, r"C:\work"),
+        Some(vec![
+            PathBuf::from(r"C:\work\alpha"),
+            PathBuf::from(r"C:\work\reports")
+        ])
+    );
+
+    fs.remove_dir(Path::new(r"C:\work\reports"));
+    fs.emit_changed(Path::new(r"C:\work"), &["reports"]);
+    settle(cx, "reports leaves the tree", |cx| !shows(cx, "reports"));
+    assert!(!shows(cx, "2026"));
+    assert!(!expanded(&ws, cx, r"C:\work\reports"));
+    assert_eq!(
+        listed(&ws, cx, r"C:\work"),
+        Some(vec![PathBuf::from(r"C:\work\alpha")])
+    );
+}
+
+/// #914: the watcher lost changes (the list reads the folder again): so does the tree.
+#[gpui::test]
+fn a_rescan_reads_the_folder_in_the_tree_again(cx: &mut TestAppContext) {
+    let fs = fs();
+    let (ws, cx) = window_at(cx, Arc::clone(&fs), r"C:\work");
+    open_work_and_reports(&ws, cx);
+
+    fs.remove_dir(Path::new(r"C:\work\reports"));
+    fs.emit(Path::new(r"C:\work"), &arke_core::fs::WatchEvent::Rescan);
+    settle(cx, "reports leaves the tree", |cx| !shows(cx, "reports"));
+    assert_eq!(listed(&ws, cx, r"C:\work"), Some(Vec::new()));
+}

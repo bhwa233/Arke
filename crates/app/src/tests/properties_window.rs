@@ -566,7 +566,13 @@ fn the_program_can_be_changed(cx: &mut TestAppContext) {
     wait_screen(cx, "the new program", |cx| {
         info(cx, "Opens with").as_deref() == Some("Paint")
     });
-    assert_eq!(*shell.chose_app.lock(), vec![PathBuf::from(r"C:\p\a.txt")]);
+    // "Change..." sets the default app; it must not open the file or use "Open with...".
+    assert_eq!(
+        *shell.set_default_app_calls.lock(),
+        vec![PathBuf::from(r"C:\p\a.txt")]
+    );
+    assert!(shell.chose_app.lock().is_empty());
+    assert!(shell.opened.lock().is_empty());
     assert!(shell.native_properties.lock().is_empty());
 }
 
@@ -589,6 +595,44 @@ fn a_shortcut_shows_its_target(cx: &mut TestAppContext) {
         "a link to where it points"
     );
     assert!(cx.debug_bounds("props-target").is_some());
+}
+
+/// A symbolic link or junction shows where it points in the General card, not only behind
+/// "Windows properties"; an item that is not a link has no such row.
+#[gpui::test]
+fn a_link_shows_where_it_points(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    fs.insert_dir(
+        r"C:\p",
+        vec![Entry::new(
+            "jump",
+            EntryKind::Link { is_dir: true },
+            0,
+            None,
+            0,
+        )],
+    );
+    fs.insert_link(r"C:\p\jump", r"D:\real\place");
+    let shell = Arc::new(FakeShell::default());
+    let (view, cx) = props(cx, &fs, &shell, &[(r"C:\p\jump", true)]);
+    ready(cx, &view);
+    assert_eq!(
+        info(cx, "Link target").as_deref(),
+        Some(r"D:\real\place"),
+        "where the junction points"
+    );
+    assert!(cx.debug_bounds("props-link-target").is_some());
+    assert_eq!(info(cx, "Target"), None, "not a shortcut");
+}
+
+/// An item that is not a link has no Link target row.
+#[gpui::test]
+fn a_plain_file_has_no_link_target(cx: &mut TestAppContext) {
+    let fs = file_fs();
+    let shell = Arc::new(FakeShell::default());
+    let (view, cx) = props(cx, &fs, &shell, &[(r"C:\p\a.txt", false)]);
+    ready(cx, &view);
+    assert_eq!(info(cx, "Link target"), None);
 }
 
 /// A drive: capacity bar with used and free space and the file system, no attributes.

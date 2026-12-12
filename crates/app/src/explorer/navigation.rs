@@ -11,7 +11,7 @@ use gpui::{Context, ScrollStrategy, SharedString, Window};
 
 use super::{
     AppEvent, ErrorAction, Explorer, ExplorerEvent, GoBack, GoForward, GoUp, HISTORY_MENU_MAX,
-    PageClosed, PendingNav, Refresh, ToggleHidden, same_folder, spawn_thread,
+    PageClosed, PendingNav, Refresh, ToggleExtensions, ToggleHidden, same_folder, spawn_thread,
 };
 use crate::settings::SettingsStore;
 
@@ -214,6 +214,7 @@ impl Explorer {
                 sort: self.list_sort(),
                 show_hidden: self.display.show_hidden,
                 watch: true,
+                follow_shortcut: !self.shortcut_targets.iter().any(|t| same_folder(t, &path)),
             },
         );
         self.retry_token += 1;
@@ -380,7 +381,11 @@ impl Explorer {
                     let up = probe
                         .unc(&target)
                         .and_then(|unc| arke_core::net::server_of(&unc))
-                        .is_some_and(|server| probe.reach(&server) == arke_core::net::Reach::Up);
+                        .is_some_and(|server| {
+                            // A server the probe misjudged (#1161) is tried again as it is.
+                            !arke_core::net::probe_trusted(&server)
+                                || probe.reach(&server) == arke_core::net::Reach::Up
+                        });
                     let _ = tx.send(up);
                 });
                 if rx.recv_async().await.unwrap_or(false) {
@@ -742,7 +747,21 @@ impl Explorer {
             // From a share root (`\\server\docs`) up to the server: select the share.
             let came_from = arke_core::path::leaf_name(&here).map(Arc::from);
             self.navigate_selecting(parent, NavKind::New, came_from, cx);
+        } else if is_drive_root(&here) {
+            // A drive's root has no folder above it: Home lists the drives (#878).
+            cx.emit(ExplorerEvent::UpToHome(here));
         }
+    }
+
+    /// Whether Up has somewhere to go: a parent folder, or Home from a drive's root.
+    pub(super) fn can_go_up(&self) -> bool {
+        self.display_path()
+            .is_some_and(|p| arke_core::path::parent(p).is_some() || is_drive_root(p))
+    }
+
+    /// Whether the folder shown (or opening) is a drive's root, which Up leaves for Home.
+    pub(crate) fn at_drive_root(&self) -> bool {
+        self.display_path().is_some_and(is_drive_root)
     }
 
     pub(crate) fn refresh(&mut self, _: &Refresh, _: &mut Window, cx: &mut Context<Self>) {
@@ -828,6 +847,30 @@ impl Explorer {
         let show = !self.display.show_hidden;
         SettingsStore::global(cx).update(cx, |s, cx| s.update(|st| st.show_hidden = show, cx));
     }
+
+    /// The "Show or hide file name extensions" command (#880): flips the setting the view
+    /// options' "File name extensions" switch flips, for all tabs.
+    pub(super) fn toggle_extensions(
+        &mut self,
+        _: &ToggleExtensions,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let show = !self.display.show_extensions;
+        SettingsStore::global(cx).update(cx, |s, cx| {
+            s.update(|st| st.show_extensions = show, cx);
+        });
+    }
+}
+
+/// Whether `path` is the root of a drive (`C:\`), where `arke_core::path::parent` stops. Share
+/// roots and servers (`\\server`) are not: those go up to the server, or nowhere.
+fn is_drive_root(path: &Path) -> bool {
+    use std::path::{Component, Prefix};
+    matches!(
+        path.components().next(),
+        Some(Component::Prefix(p)) if matches!(p.kind(), Prefix::Disk(_) | Prefix::VerbatimDisk(_))
+    ) && path.parent().is_none()
 }
 
 /// `path` after the folder `from` became `to`: `Some` when `path` is `from` or under it. Local

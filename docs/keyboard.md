@@ -43,9 +43,10 @@ Moving and selecting:
 | Page Up, Page Down | Move a page up or down |
 | Home, End | First or last item |
 | Shift+Up, Down, Page Up, Page Down, Home, End | Extend the selection |
+| Ctrl+Up, Ctrl+Down, Ctrl+Home, Ctrl+End | Move the cursor only, without changing what is selected. Then Ctrl+Space adds or removes the item under it, so items that aren't next to each other can be picked from the keyboard. In icon views Ctrl+Left and Ctrl+Right move sideways too. A screen reader announces the item under the cursor and whether it is selected |
 | Ctrl+A | Select all |
-| Ctrl+Space | Add or remove the item under the cursor from the selection |
-| Type letters | Jump to the next item whose name starts with what you typed (type-to-jump). Space is part of the name while you are typing |
+| Ctrl+Space or Ctrl+Alt+Space | Add or remove the item under the cursor from the selection. Use Ctrl+Alt+Space where Ctrl+Space turns a Chinese input method on and off |
+| Type letters | Jump to the next item whose name starts with what you typed (type-to-jump). Space is part of the name while you are typing. With a Chinese, Japanese or Korean input method, the jump comes when you commit what you composed; the composition shows in a small box under the selected item |
 | Esc | Close Quick look if it is open, otherwise clear the filter, otherwise clear the selection |
 
 Opening and navigating:
@@ -57,7 +58,7 @@ Opening and navigating:
 | Shift+Enter | Open file location (from search results, go to the folder that holds the item) |
 | Alt+Enter | Properties |
 | Backspace or Alt+Up | Go up to the parent folder |
-| Alt+Left, Alt+Right | Back, forward |
+| Alt+Left, Alt+Right · Browser Back, Browser Forward | Back, forward (the keys of a keyboard or gesture software) |
 | F5 or Ctrl+R | Refresh |
 | Space | Quick look (preview) of the selected item; press it again or Esc to close |
 | K | In Quick Look on a video: play or pause |
@@ -82,8 +83,8 @@ Changing files:
 | Ctrl+Shift+A | Add to shelf |
 | Ctrl+H | Show or hide hidden items |
 
-In confirmation dialogs (before deleting, on an extension change), the keyboard starts on the
-confirm button:
+In confirmation dialogs (before deleting, on an extension change, and the Recycle Bin's), the
+keyboard starts on the confirm button:
 
 | Keys | Action |
 | --- | --- |
@@ -111,7 +112,12 @@ keyboard starts on Continue:
 | --- | --- |
 | Ctrl+Shift+6 | Details view |
 | Ctrl+Shift+1, 2, 3, 4 | Icons: extra large, large, medium, small |
+| Ctrl+Shift+9 | Photos: the photo wall |
 | Ctrl+= , Ctrl+- , Ctrl+0 | Zoom the list in, out, reset |
+
+On the photo wall, Up and Down move within a column of pictures, Left and Right to the previous
+and next item in the folder's order, Page Up and Page Down a screen within the column, and
+Ctrl+mouse wheel changes the pictures' size.
 
 Columns view and "Expand folders in the list" have no key by default; use the command palette or
 assign a key in Settings.
@@ -129,6 +135,8 @@ screen reader announces the row under it.
 | Left | Collapse a folder, or go up to its parent |
 | Enter or Space | Open the row; the keyboard then goes to the file list |
 | Shift+F10 or the Menu key | The row's menu, the one its right click opens |
+| Shift+Alt+Up, Down, Left, Right | Move the favorite under the cursor one place, among the tiles or in the list, as dragging it does |
+| Shift+Alt+Home, End | Move the favorite under the cursor to the first or last place |
 | Esc | Go back to the file list without opening anything |
 
 ## Toolbar
@@ -144,6 +152,20 @@ keyboard starts on its first button, which a screen reader announces.
 | Space or Enter | Press the button |
 | Tab, Shift+Tab | In an open Sort or View options panel: the next or previous choice, round the ends |
 | Esc | Close the Sort or View options panel if it is open, otherwise go back to the file list |
+
+## Layout editor
+
+"Edit layout" in the command palette (a key can be given to it in Settings › Keyboard shortcuts),
+the pen beside Back and Forward, or "Edit layout…" in a toolbar button's menu opens it. It is one
+stop; a screen reader announces the item the keyboard is on, and what moved.
+
+| Keys | Action |
+| --- | --- |
+| Tab, Shift+Tab | Next or previous item, then the hidden items, Cancel and Done |
+| Shift+Alt+Left, Right, Up, Down · Shift+Alt+Home, End | Move the item one place · to the first or last place; the navigation buttons go between the sidebar and the toolbar, the tabs on top between their row and the title bar |
+| Delete | Hide the item (it goes to the hidden items) |
+| Enter | Show the hidden item again; press Cancel or Done |
+| Esc | Close the editor and put everything back as it was |
 
 ## Error messages
 
@@ -185,7 +207,7 @@ the keyboard on its first button: Retry, or Sign in.
 | Ctrl+1 … Ctrl+8 | Tab 1 to 8 |
 | Ctrl+9 | Last tab |
 
-"New tab", "Workspaces" and "Setup guide" have no key by default; use the command palette.
+"New tab", "Workspaces" and "Welcome page" have no key by default; use the command palette.
 
 ## Path bar
 
@@ -196,6 +218,7 @@ the keyboard on its first button: Retry, or Sign in.
 | Up, Down | Move through the suggestions |
 | Tab | Accept the highlighted suggestion |
 | Enter | Go to the path (or to the highlighted suggestion) |
+| Alt+Down or F4 | In the box: the recent locations, the last 20 folders visited or typed, newest first. Up, Down and Enter choose; the last row clears them. The ⌄ button at the bar's end opens the same list |
 | Esc | Close the suggestions or leave the path bar |
 
 The Home page has the path bar too: Ctrl+L there (or a click on the bar) gives an empty box, Enter
@@ -222,7 +245,7 @@ opens the path in the same tab, and Esc goes back to Home.
 | Delete or Backspace | Remove the filter under the cursor |
 | Esc | Close an open menu, then the panel |
 
-The search box shows the filters as tokens before the text and the scope on its right; a box too narrow for every token shows one counting them. The search syntax is described in the [README](../README.md#search-syntax).
+The search box shows the filters as tokens before the text and the scope on its right; a box too narrow for every token shows one counting them. The [search syntax](search.md) has its own page.
 
 ## Go to folder and the command palette
 
@@ -241,7 +264,7 @@ Both open the same box.
 
 | Keys | Action |
 | --- | --- |
-| Up, Down | Move through the items. Down from the last item goes to the row of buttons (Cut, Copy, Rename, Delete), and Down again back to the first item |
+| Up, Down | Move through the items. The row of buttons (Cut, Copy, Rename, Delete) is at the top of a menu that opens downward: Up from the first item goes to it, and Up again to the last item. When the menu opens upward it is at the bottom: Down from the last item goes to it, and Down again back to the first item |
 | Right | Open a submenu; on the row of buttons, the next button |
 | Left | Close the submenu; on the row of buttons, the button before |
 | A letter or digit | Run the item with that underlined letter (access key); a letter two items share goes to the next of them first. The underlines show once a key is pressed, or from the start when the menu was opened with the keyboard |
@@ -271,6 +294,8 @@ Open a folder in a split from Go to folder with Shift+Enter.
 | Ctrl+, | Open Settings |
 | Ctrl+F | Find a setting (the search box at the top) |
 | Up, Down, Enter | In an open dropdown or the settings found: move and choose |
+| Delete | Context menu: remove the pinned command or "Open with" program the keyboard is on |
+| Shift+Alt+Up, Down · Shift+Alt+Home, End | Context menu: move the pinned command the keyboard is on one place · to the first or last place |
 | Esc | Clear the search box, or close Settings |
 
 Sections that expand and dropdowns open with Enter, or with the screen reader's default action.
@@ -281,13 +306,14 @@ Sections that expand and dropdowns open with Enter, or with the screen reader's 
 | --- | --- |
 | Ctrl+F | Filter the Recycle Bin by name or original location; on Home, search this PC |
 | Down, Enter | From the page's search box, into the list (Recycle Bin) |
-| Up, Down | Move through the items (Recycle Bin) |
+| Up, Down, Page Up, Page Down, Home, End | Move through the items (Recycle Bin) |
+| Shift+Alt+Left, Right · Shift+Alt+Up, Down · Shift+Alt+Home, End | Move the favorite card the keyboard is on one place · a row up or down, where Up or Down goes · to the first or last place (Home) |
 | Ctrl+A | Select all the items shown (Recycle Bin) |
 | Enter | Confirm the highlighted choice |
 | Tab · Shift+Tab | Move between the controls of the Properties window: the name, the actions, the links, the check boxes and the buttons |
 | Space | Press the button or toggle the check box the keyboard is on (Properties) |
-| Delete | Delete the selected items permanently (Recycle Bin) |
-| Enter, Shift+F10 or the Menu key | The menu of the item the keyboard is on (Recycle Bin): Restore, Open original location, Delete permanently |
+| Delete, Shift+Delete | Delete the selected items permanently, after the confirmation (Recycle Bin) |
+| Enter, Shift+F10 or the Menu key | The menu of the item the keyboard is on (Recycle Bin): Restore, Open original location, Delete permanently, with access keys as in a folder's menu |
 | F5 | Reload (Recycle Bin) |
 | Esc | Close the dialog, clear the selection, then the Recycle Bin's filter, then close the page (also the Properties window and the network connection dialog) |
 

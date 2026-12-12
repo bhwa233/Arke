@@ -6,8 +6,9 @@
 //! - **Compare folders** (Ctrl+Shift+D): marks items that only one side has or that differ in size
 //!   or modified time (`arke_core::compare`, run off the UI thread). Stops when either pane goes
 //!   to another folder; refreshes when a listing changes.
-//! - **Saved workspaces**: the open tabs, with their splits and folders, saved under a name
-//!   (`saved_workspaces.rs`). Opening one restores it in a new window.
+//! - **Saved workspaces**: the open tabs, with their splits, folders and the folders expanded in
+//!   their lists, saved under a name (`saved_workspaces.rs`). Opening one replaces the open tabs;
+//!   pinned tabs stay. One is changed only when asked ("Update with current tabs", #445).
 
 use std::cell::Cell;
 use std::path::{Path, PathBuf};
@@ -406,14 +407,16 @@ impl Workspace {
 
     // --- Saved workspaces ---
 
-    /// Opens the Workspaces panel: save the open tabs, open, rename or delete saved ones.
+    /// Opens the Workspaces panel: save the open tabs (under a name made from them), open, update,
+    /// rename or delete saved ones.
     pub(crate) fn open_workspaces(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.saved.dropdown = false;
         if self.saved.panel.is_some() {
             return;
         }
-        let snapshot = self.session_snapshot(cx);
-        let panel = cx.new(|cx| WorkspacesPanel::new(snapshot, window, cx));
+        let snapshot = self.workspace_snapshot(cx);
+        let base = self.name_from_tabs(snapshot.tabs.len(), cx);
+        let panel = cx.new(|cx| WorkspacesPanel::new(snapshot, &base, window, cx));
         let events = cx.subscribe_in(&panel, window, |this, panel, event, window, cx| {
             if let PanelEvent::Renamed { from, to } = event {
                 // The panel stays open; the name shown beside the tabs follows in every window.
@@ -434,6 +437,13 @@ impl Workspace {
                         name: name.clone(),
                         tabs: this.tabs.iter().map(|t| t.id).collect(),
                     });
+                }
+                PanelEvent::Updated(before) => {
+                    this.saved.shown = Some(ShownWorkspace {
+                        name: before.name.clone(),
+                        tabs: this.tabs.iter().map(|t| t.id).collect(),
+                    });
+                    this.offer_update_undo(before.clone(), cx);
                 }
                 PanelEvent::Deleted { ix, saved } => {
                     this.offer_workspace_undo(*ix, saved.clone(), cx);
@@ -458,11 +468,54 @@ impl Workspace {
     /// A saved workspace was deleted in the panel, which closed so the toast is in reach: the
     /// toast says so and offers Undo for a while, as for a favorite taken off the sidebar. Undo
     /// puts it back in its place.
+    fn offer_update_undo(&self, before: SavedWorkspace, cx: &mut Context<Self>) {
+        let text = t!("workspaces.updated", name = before.name.as_str()).into_owned();
+        self.active_view().update(cx, |view, cx| {
+            view.notice.text = Some(text.clone());
+            view.notice.actions = vec![crate::explorer::NoticeAction {
+                text,
+                label: t!("toast.undo").into_owned().into(),
+                run: std::rc::Rc::new(move |cx: &mut App| {
+                    WorkspaceStore::global(cx).update(cx, |store, cx| {
+                        store.update(|w| w.put_back(before.clone()), cx);
+                    });
+                }),
+            }];
+            cx.notify();
+        });
+    }
+
+    fn name_from_tabs(&self, count: usize, cx: &App) -> String {
+        let tab = self
+            .tabs
+            .iter()
+            .find(|t| !t.pinned)
+            .or_else(|| self.tabs.first());
+        let title = tab.map(|tab| {
+            let view = tab.view();
+            tab.name
+                .clone()
+                .filter(|_| tab.pinned)
+                .or_else(|| self.page_title(view.entity_id()).map(|(title, _)| title))
+                .unwrap_or_else(|| view.read(cx).folder_title().to_string())
+        });
+        match title.as_deref().map(clean_name).filter(|t| !t.is_empty()) {
+            Some(title) if count > 1 => t!(
+                "workspaces.name_more",
+                name = title,
+                count = arke_core::format::format_count(count - 1)
+            )
+            .into_owned(),
+            Some(title) => title,
+            None => t!("workspaces.default_name").into_owned(),
+        }
+    }
+
     fn offer_workspace_undo(&self, ix: usize, saved: SavedWorkspace, cx: &mut Context<Self>) {
         let text = t!("workspaces.deleted", name = saved.name.as_str()).into_owned();
         self.active_view().update(cx, |view, cx| {
             view.notice.text = Some(text.clone());
-            view.notice.action = Some(crate::explorer::NoticeAction {
+            view.notice.actions = vec![crate::explorer::NoticeAction {
                 text,
                 label: t!("toast.undo").into_owned().into(),
                 run: std::rc::Rc::new(move |cx: &mut App| {
@@ -470,7 +523,7 @@ impl Workspace {
                         store.update(|w| w.restore(ix, saved.clone()), cx);
                     });
                 }),
-            });
+            }];
             cx.notify();
         });
     }
@@ -649,6 +702,25 @@ impl Workspace {
     }
 
     /// The tab list's name for screen readers: "Tabs", then the workspace's name.
+    pub(super) fn workspace_label(&self, cx: &mut App) -> Option<gpui::Div> {
+        workspace_label_of(self.shown_workspace_name(cx))
+    }
+
+    pub(super) fn workspaces_button(ws: gpui::WeakEntity<Self>) -> gpui::Stateful<gpui::Div> {
+        crate::components::IconButton::new(
+            "open-workspaces",
+            Icon::Workspaces,
+            t!("workspaces.title").into_owned(),
+        )
+        .size(crate::components::IconButtonSize::Compact)
+        .icon_color(theme::text_subtle())
+        .into_div()
+        .on_click(move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
+            let _ = ws.update(cx, |this, cx| this.open_workspaces(window, cx));
+        })
+        .tooltip_below(t!("workspaces.title").into_owned())
+    }
+
     pub(super) fn tabs_label(&self, cx: &App) -> String {
         tabs_label_of(self.shown_workspace_name(cx))
     }
@@ -866,6 +938,19 @@ fn workspace_detail(saved: &SavedWorkspace) -> String {
 }
 
 /// The tab list's name for screen readers: "Tabs", then the name of the saved workspace shown.
+pub(super) fn workspace_label_of(name: Option<String>) -> Option<gpui::Div> {
+    let name = name?;
+    Some(
+        div()
+            .debug_selector(|| "tabs-workspace".to_owned())
+            .min_w_0()
+            .truncate()
+            .text_size(theme::fs_12())
+            .text_color(theme::text_subtle())
+            .child(name),
+    )
+}
+
 pub(super) fn tabs_label_of(name: Option<String>) -> String {
     let tabs = t!("sidebar.tabs");
     match name {
@@ -880,6 +965,9 @@ pub(crate) enum PanelEvent {
     Open(String),
     /// The open tabs were saved under this name (the panel closes).
     Saved(String),
+    /// A saved workspace now holds the open tabs instead of these (the panel closes): the window
+    /// offers to undo it (#445).
+    Updated(SavedWorkspace),
     /// A saved workspace was renamed (the panel stays open).
     Renamed {
         from: String,
@@ -895,8 +983,9 @@ pub(crate) enum PanelEvent {
 }
 
 /// The Workspaces panel: a name field to save the open tabs, then the saved workspaces, each
-/// opened with a click and renamed or deleted from its row. It saves and edits the list itself;
-/// only opening one, and Undo after deleting one, go back to the window.
+/// opened with a click and updated with the open tabs, renamed or deleted from its row. It saves
+/// and edits the list itself; only opening one, and Undo after updating or deleting one, go back
+/// to the window.
 pub(crate) struct WorkspacesPanel {
     /// The open tabs when the panel opened (it is modal, so they can't change meanwhile).
     session: crate::settings::Session,
@@ -915,14 +1004,20 @@ pub(crate) struct WorkspacesPanel {
 impl EventEmitter<PanelEvent> for WorkspacesPanel {}
 
 impl WorkspacesPanel {
-    fn new(session: crate::settings::Session, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    /// `base`: the name offered for the open tabs, made free of the saved ones' names.
+    fn new(
+        session: crate::settings::Session,
+        base: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let name =
             cx.new(|cx| TextInput::new(t!("workspaces.name_hint").into_owned(), cx).key_stop());
         // A free name ready to keep or type over.
         let suggested = WorkspaceStore::global(cx)
             .read(cx)
             .workspaces()
-            .free_name(&t!("workspaces.default_name"));
+            .free_name(&clean_name(base));
         name.update(cx, |input, cx| {
             input.set_text(suggested, cx);
             input.select_all_text(cx);
@@ -1021,6 +1116,23 @@ impl WorkspacesPanel {
         cx.notify();
     }
 
+    /// Puts the open tabs in the workspace `name` in place of the tabs it had, keeping its name
+    /// and its place in the list (#445). Only when asked: a workspace is a starting point that
+    /// stays as saved. Undo is offered on the toast, as for deleting.
+    fn update_with_tabs(&mut self, name: &str, cx: &mut Context<Self>) {
+        let session = self.session.clone();
+        let before = WorkspaceStore::global(cx).update(cx, |store, cx| {
+            let before = store.workspaces().get(name).cloned()?;
+            store
+                .update(|w| w.save_session(&before.name, session), cx)
+                .ok()?;
+            Some(before)
+        });
+        if let Some(before) = before {
+            cx.emit(PanelEvent::Updated(before));
+        }
+    }
+
     /// Deletes the workspace `name`. Undo is offered on the toast, not asked first: it can be
     /// put back as it was.
     fn delete(name: &str, cx: &mut Context<Self>) {
@@ -1054,6 +1166,7 @@ impl WorkspacesPanel {
         }
         let group = SharedString::from(format!("ws-row-{ix}"));
         let open = saved.name.clone();
+        let update = saved.name.clone();
         let rename = saved.name.clone();
         let delete = saved.name.clone();
         let detail = workspace_detail(saved);
@@ -1102,6 +1215,13 @@ impl WorkspacesPanel {
                     .invisible()
                     .group_hover(group, gpui::Styled::visible)
                     .child(
+                        row_button(("ws-update", ix), Icon::Refresh, t!("workspaces.update"))
+                            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                                cx.stop_propagation();
+                                this.update_with_tabs(&update, cx);
+                            })),
+                    )
+                    .child(
                         row_button(("ws-rename", ix), Icon::Rename, t!("workspaces.rename"))
                             .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                                 cx.stop_propagation();
@@ -1130,7 +1250,7 @@ fn field(input: &Entity<TextInput>, window: &Window, cx: &App) -> impl IntoEleme
         .min_w_0()
 }
 
-/// A saved workspace's rename and delete buttons: 24 px icon buttons with their tooltip.
+/// A saved workspace's update, rename and delete buttons: 24 px icon buttons with their tooltip.
 fn row_button(
     id: impl Into<gpui::ElementId>,
     icon: Icon,
@@ -1245,6 +1365,8 @@ mod tests {
             synced: false,
             home: false,
             page: None,
+            name: None,
+            expanded: Vec::new(),
             other: serde_json::Map::new(),
         }
     }

@@ -281,3 +281,90 @@ fn screen_readers_find_the_counts(cx: &mut TestAppContext) {
     let hidden = spoken_status(cx);
     assert!(heard(&hidden), "{hidden:?}");
 }
+
+/// Waits until the pane's status row, as a screen reader reads it, says what `ok` accepts.
+fn wait_row(cx: &mut VisualTestContext, what: &str, ok: impl Fn(&str) -> bool) -> String {
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        settle(cx);
+        let text = row_text(cx).unwrap_or_default();
+        if ok(&text) {
+            return text;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "timed out waiting for {what}: {text:?}"
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+/// A click on the item count shows the folder's size (#775): its files first, "Calculating…"
+/// while the subfolders are walked in the background, then the total with them. Another click
+/// hides it, and so does leaving the folder. Nothing shows until asked for, so listing costs
+/// nothing more.
+#[gpui::test]
+fn a_click_on_the_count_shows_the_folders_size(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    fs.insert_dir(DIR, vec![file("a.txt", 12), file("b.txt", 30), dir("sub")]);
+    fs.insert_dir(format!(r"{DIR}\sub"), vec![file("deep.bin", 1000)]);
+    fs.insert_many(OTHER, 2);
+    let (ws, cx) = setup_workspace_with(cx, Arc::clone(&fs), Arc::new(FakeShell::default()), DIR);
+    let view = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &view, "load", loaded(DIR));
+    cx.simulate_resize(size(px(1200.), px(650.)));
+    settle(cx);
+    let reads = fs.read_dir_calls();
+    assert_eq!(row_text(cx).as_deref(), Some("3 items"));
+
+    // The walk waits inside the subfolder.
+    fs.hang(format!(r"{DIR}\sub"));
+    let count = bounds(cx, "status-row-info").center();
+    cx.simulate_click(count, Modifiers::none());
+    let files = t!("info.size_files", size = format_size(42));
+    let text = wait_row(cx, "the files' size", |t| t.contains(&*files));
+    assert!(text.starts_with("3 items"), "{text:?}");
+    assert!(text.contains(&*t!("props.calculating")), "{text:?}");
+
+    fs.release(Path::new(&format!(r"{DIR}\sub")));
+    let total = t!("info.size_total", size = format_size(1042));
+    wait_row(cx, "the total", |t| t.contains(&*total));
+    assert!(
+        fs.read_dir_calls() > reads,
+        "the subfolders were walked on the click, not before"
+    );
+
+    // Another click hides it again.
+    let count = bounds(cx, "status-row-info").center();
+    cx.simulate_click(count, Modifiers::none());
+    wait_row(cx, "hidden", |t| t == "3 items");
+
+    // Shown again, then leaving the folder takes it off.
+    let count = bounds(cx, "status-row-info").center();
+    cx.simulate_click(count, Modifiers::none());
+    wait_row(cx, "shown again", |t| t.contains(&*total));
+    view.update(cx, |v, cx| {
+        v.navigate(PathBuf::from(OTHER), NavKind::New, cx);
+    });
+    wait_until(cx, &view, "other", loaded(OTHER));
+    wait_row(cx, "the other folder", |t| t == "2 items");
+}
+
+/// A folder with no subfolders has only the files' size, and nothing is walked for it.
+#[gpui::test]
+fn a_folder_without_subfolders_shows_only_its_files(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    fs.insert_dir(DIR, vec![file("a.txt", 12), file("b.txt", 30)]);
+    let (ws, cx) = setup_workspace_with(cx, Arc::clone(&fs), Arc::new(FakeShell::default()), DIR);
+    let view = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &view, "load", loaded(DIR));
+    cx.simulate_resize(size(px(1200.), px(650.)));
+    settle(cx);
+    let reads = fs.read_dir_calls();
+    let count = bounds(cx, "status-row-info").center();
+    cx.simulate_click(count, Modifiers::none());
+    let files = t!("info.size_files", size = format_size(42));
+    let text = wait_row(cx, "the files' size", |t| t.contains(&*files));
+    assert_eq!(text, format!("2 items · {files}"));
+    assert_eq!(fs.read_dir_calls(), reads, "no walk");
+}

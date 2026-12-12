@@ -28,6 +28,8 @@ use gpui::{
 
 use super::Workspace;
 use crate::a11y::A11yExt as _;
+use crate::key_reorder::KeyMove;
+use crate::settings::{PinSlot, SettingsStore};
 use crate::theme;
 
 actions!(
@@ -55,7 +57,10 @@ actions!(
         /// Escape: back to the list.
         SidebarLeave,
         /// Shift+F10 or the Menu key (with or without Shift): the row's menu, beside it.
-        SidebarMenu
+        SidebarMenu,
+        /// F2: renames the row, where its menu has Rename (a favorite, a drive, a network
+        /// place), as that item does (#795).
+        SidebarRename
     ]
 );
 
@@ -74,6 +79,7 @@ pub(crate) fn bind_keys(cx: &mut gpui::App) {
         gpui::KeyBinding::new("shift-f10", SidebarMenu, sidebar),
         gpui::KeyBinding::new("menu", SidebarMenu, sidebar),
         gpui::KeyBinding::new("shift-menu", SidebarMenu, sidebar),
+        gpui::KeyBinding::new("f2", SidebarRename, sidebar),
         // A space typed in a rename box in the sidebar is text, not "open the row" (#807).
         gpui::KeyBinding::new("space", gpui::NoAction, Some("Sidebar > TextInput")),
     ]);
@@ -129,6 +135,11 @@ pub(super) struct NavRow {
     pub(super) expand: Option<Expand>,
     /// The rows of its right-click menu, which Shift+F10 and the Menu key open too (#795).
     pub(super) menu: Option<RowMenu>,
+    /// A favorite that Shift+Alt with the arrows moves, as a drag does (#836): its folder, and
+    /// its place among the tiles or in the list.
+    pub(super) pin: Option<(std::path::PathBuf, PinSlot)>,
+    /// A section's heading, which Shift+Alt with Up and Down moves among the sections (R-2).
+    pub(super) section: Option<crate::layout::Item>,
 }
 
 /// The sidebar's keyboard state (in `sidebar::Sidebar`).
@@ -136,10 +147,17 @@ pub(super) struct NavRow {
 pub(super) struct SidebarKeys {
     /// The keyboard is in the sidebar (as of this frame).
     pub(super) focused: Cell<bool>,
-    /// Rows drawn this frame, by key, with where they were drawn (set while painting).
-    rows: RefCell<HashMap<SharedString, (NavRow, DrawnAt)>>,
+    /// Rows drawn this frame, by key, with where they were drawn (set while painting) and
+    /// whether they are in the places below the tabs.
+    rows: RefCell<HashMap<SharedString, (NavRow, DrawnAt, bool)>>,
+    /// The rows being drawn are in the places below the tabs (sections moved after them), which
+    /// scroll on their own.
+    pub(super) below: Cell<bool>,
     /// The row under the cursor.
     pub(super) cursor: RefCell<Option<SharedString>>,
+    /// A sidebar row was clicked last (#1045): the keyboard stays in the list, but F2 there with
+    /// nothing selected renames the favorite of the folder shown.
+    clicked: Rc<Cell<bool>>,
     /// The current folder's row, where the cursor starts.
     here: RefCell<Option<SharedString>>,
     /// When the current folder has no row (its parents are collapsed), the row of its nearest
@@ -147,18 +165,25 @@ pub(super) struct SidebarKeys {
     nearest: RefCell<Option<(usize, SharedString)>>,
     /// Scroll the cursor's row into view once it has been drawn.
     reveal: Cell<bool>,
+    /// Where the favorite under the cursor was just moved with the keyboard, as screen readers
+    /// are told it ("2 of 6", #836), until the cursor moves.
+    said: RefCell<Option<String>>,
 }
 
 impl SidebarKeys {
     /// A new frame of the sidebar: forgets the rows (they are recorded again as they are drawn).
-    /// Returns where the cursor's row was drawn last frame, when it is to be scrolled into view.
-    pub(super) fn start_frame(&self) -> Option<Bounds<Pixels>> {
+    /// Returns where the cursor's row was drawn last frame, when it is to be scrolled into view,
+    /// and whether it is in the places below the tabs.
+    pub(super) fn start_frame(&self) -> Option<(Bounds<Pixels>, bool)> {
+        self.below.set(false);
         let reveal = self
             .reveal
             .replace(false)
             .then(|| {
                 let cursor = self.cursor.borrow().clone()?;
-                self.rows.borrow().get(&cursor)?.1.get()
+                let rows = self.rows.borrow();
+                let (_, at, below) = rows.get(&cursor)?;
+                Some((at.get()?, *below))
             })
             .flatten();
         self.rows.borrow_mut().clear();
@@ -173,19 +198,22 @@ impl SidebarKeys {
         let rows = self.rows.borrow();
         let mut out: Vec<_> = rows
             .iter()
-            .map(|(key, (row, at))| (key.clone(), row.clone(), at.get()))
+            .map(|(key, (row, at, below))| (key.clone(), row.clone(), at.get(), *below))
             .collect();
+        // The places above the tabs before the ones below them, whatever either is scrolled to.
         out.sort_by(|a, b| {
             let key = |b: Option<Bounds<Pixels>>| {
                 b.map_or((f32::MAX, f32::MAX), |b| {
                     (f32::from(b.top()).round(), f32::from(b.left()))
                 })
             };
-            key(a.2)
-                .partial_cmp(&key(b.2))
-                .unwrap_or(std::cmp::Ordering::Equal)
+            a.3.cmp(&b.3).then_with(|| {
+                key(a.2)
+                    .partial_cmp(&key(b.2))
+                    .unwrap_or(std::cmp::Ordering::Equal)
+            })
         });
-        out.into_iter().map(|(k, r, _)| (k, r)).collect()
+        out.into_iter().map(|(k, r, ..)| (k, r)).collect()
     }
 
     /// Notes that the row `key`, drawn this frame, is a folder above the current one, `depth`
@@ -206,22 +234,44 @@ impl SidebarKeys {
     }
 
     pub(super) fn row(&self, key: &SharedString) -> Option<NavRow> {
-        self.rows.borrow().get(key).map(|(row, _)| row.clone())
+        self.rows.borrow().get(key).map(|(row, ..)| row.clone())
+    }
+
+    /// Notes that the row `key`, drawn this frame, is the favorite `path` at `slot`: Shift+Alt
+    /// with the arrows moves it (#836). For a row drawn by code that doesn't know its place
+    /// among the favorites (the folder tree's).
+    pub(super) fn set_pin(&self, key: &SharedString, path: &std::path::Path, slot: PinSlot) {
+        if let Some((row, ..)) = self.rows.borrow_mut().get_mut(key) {
+            row.pin = Some((path.to_path_buf(), slot));
+        }
+    }
+
+    /// What screen readers are told after a favorite moved (#836), while the cursor stays on it.
+    pub(super) fn said(&self) -> Option<String> {
+        self.said.borrow().clone()
+    }
+
+    /// Tells screen readers `text` (a section moved, hidden or shown, the sections reset), until
+    /// the cursor moves.
+    pub(super) fn tell(&self, text: String) {
+        *self.said.borrow_mut() = Some(text);
     }
 
     /// Where the row with `key` was last drawn.
     fn drawn_at(&self, key: &SharedString) -> Option<Bounds<Pixels>> {
-        self.rows.borrow().get(key).and_then(|(_, at)| at.get())
+        self.rows.borrow().get(key).and_then(|(_, at, _)| at.get())
     }
 }
 
 impl Workspace {
     /// Whether the sidebar can take the keyboard (shown, not collapsed to its icons).
     fn sidebar_takes_keys(cx: &mut gpui::App) -> bool {
-        !crate::settings::SettingsStore::global(cx)
-            .read(cx)
-            .settings
-            .sidebar_collapsed
+        // Not while it is collapsed, nor while it has nothing to show and isn't drawn.
+        !crate::theme::sidebar_gone()
+            && !crate::settings::SettingsStore::global(cx)
+                .read(cx)
+                .settings
+                .sidebar_collapsed
     }
 
     /// The part of the window the keyboard is in.
@@ -553,9 +603,64 @@ impl Workspace {
             .and_then(|c| rows.iter().position(|(k, _)| k == c));
         if let Some(to) = pick(&rows, at).and_then(|ix| rows.get(ix)) {
             *keys.cursor.borrow_mut() = Some(to.0.clone());
+            keys.said.borrow_mut().take();
             keys.reveal.set(true);
             cx.notify();
         }
+    }
+
+    /// Shift+Alt with the arrows, Home or End: the favorite under the cursor moves among the
+    /// tiles or in the list, saved as a drag saves it (`move_pin`), with the cursor on it, and
+    /// screen readers are told its new place (#836). Other rows don't move.
+    pub(super) fn sidebar_move_pin(&mut self, to: KeyMove, cx: &mut Context<Self>) {
+        let Some(row) = self.sidebar.read(cx).cursor_row() else {
+            return;
+        };
+        // A section's heading: the section moves among the ones drawn (R-2), the keyboard stays
+        // on its heading, and screen readers are told where it went ("Network, 3 of 5").
+        if let Some(section) = row.section {
+            let shown = super::arrange::sidebar_shown(cx);
+            let mut moved = None;
+            SettingsStore::global(cx).update(cx, |s, cx| {
+                s.update(
+                    |st| moved = crate::layout::move_among(st, section, &shown, to),
+                    cx,
+                );
+            });
+            if let Some((place, count)) = moved {
+                let keys = &self.sidebar.read(cx).keys;
+                keys.tell(crate::layout::moved_text(section, place, count));
+                keys.reveal.set(true);
+                self.sidebar.update(cx, |_, cx| cx.notify());
+                cx.notify();
+            }
+            return;
+        }
+        let Some((path, slot)) = row.pin else {
+            return;
+        };
+        let places = std::sync::Arc::clone(&self.active_view().read(cx).places);
+        let count = {
+            let settings = &SettingsStore::global(cx).read(cx).settings;
+            match slot {
+                PinSlot::Tile(_) => settings.tiles(&places).len(),
+                PinSlot::List(_) => settings.pinned.len(),
+            }
+        };
+        let (PinSlot::Tile(at) | PinSlot::List(at)) = slot;
+        let Some(place) = crate::key_reorder::target(at, count, to) else {
+            return;
+        };
+        let moved = match slot {
+            PinSlot::Tile(_) => PinSlot::Tile(place),
+            PinSlot::List(_) => PinSlot::List(place),
+        };
+        self.move_pin(&path, moved, cx);
+        let keys = &self.sidebar.read(cx).keys;
+        *keys.said.borrow_mut() = Some(crate::key_reorder::position_text(place, count));
+        keys.reveal.set(true);
+        self.sidebar.update(cx, |_, cx| cx.notify());
+        cx.notify();
     }
 
     pub(super) fn sidebar_up(&mut self, _: &SidebarUp, _: &mut Window, cx: &mut Context<Self>) {
@@ -653,6 +758,103 @@ impl Workspace {
         }
     }
 
+    pub(super) fn sidebar_rename(
+        &mut self,
+        _: &SidebarRename,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let row = {
+            let sidebar = self.sidebar.read(cx);
+            let Some(key) = sidebar.keys.cursor.borrow().clone() else {
+                return;
+            };
+            sidebar.keys.row(&key)
+        };
+        let Some(menu) = row.and_then(|r| r.menu) else {
+            return;
+        };
+        let rename = menu(self, cx).into_iter().find_map(|(_, action)| {
+            matches!(
+                action,
+                super::sidebar::SidebarAction::RenameFavorite(_)
+                    | super::sidebar::SidebarAction::RenamePlace(_)
+            )
+            .then_some(action)
+        });
+        if let Some(action) = rename {
+            let back = window.focused(cx);
+            self.run_sidebar_action(action, window, cx);
+            if let Some(back) = back {
+                self.rename_returns_to(back, cx);
+            }
+        }
+    }
+
+    /// F2 in the list with nothing to rename there, the folder shown being `path`: right after a
+    /// click in the sidebar, renames that folder's favorite, as File Explorer renames the
+    /// navigation pane's item just clicked (#1045); otherwise `path` itself when it is a place
+    /// that can be (a mapped drive, a network place).
+    pub(super) fn rename_shown_place(
+        &mut self,
+        path: &std::path::Path,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let clicked = self.sidebar.read(cx).keys.clicked.replace(false);
+        let favorite = clicked && {
+            let places = std::sync::Arc::clone(&self.active_view().read(cx).places);
+            let settings = &SettingsStore::global(cx).read(cx).settings;
+            crate::quick_access::is_favorite(settings, path, &places)
+        };
+        if !favorite {
+            self.start_place_rename(path, window, cx);
+            return;
+        }
+        let back = window.focused(cx);
+        let action = super::sidebar::SidebarAction::RenameFavorite(path.to_path_buf());
+        self.run_sidebar_action(action, window, cx);
+        if let Some(back) = back {
+            self.rename_returns_to(back, cx);
+        }
+    }
+
+    pub(super) fn sidebar_move_earlier(
+        &mut self,
+        action: &crate::key_reorder::MoveEarlier,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.sidebar_move_pin(action.into(), cx);
+    }
+
+    pub(super) fn sidebar_move_later(
+        &mut self,
+        action: &crate::key_reorder::MoveLater,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.sidebar_move_pin(action.into(), cx);
+    }
+
+    pub(super) fn sidebar_move_first(
+        &mut self,
+        action: &crate::key_reorder::MoveFirst,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.sidebar_move_pin(action.into(), cx);
+    }
+
+    pub(super) fn sidebar_move_last(
+        &mut self,
+        action: &crate::key_reorder::MoveLast,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.sidebar_move_pin(action.into(), cx);
+    }
+
     pub(super) fn sidebar_leave(
         &mut self,
         _: &SidebarLeave,
@@ -735,6 +937,13 @@ impl super::sidebar::Sidebar {
         if here {
             *keys.here.borrow_mut() = Some(key.clone());
         }
+        // A click on a row, for F2 in the list (#1045); the row keeps the press.
+        let clicked = Rc::clone(&keys.clicked);
+        let el = el.capture_any_mouse_down(move |e: &gpui::MouseDownEvent, _, _| {
+            if e.button == gpui::MouseButton::Left {
+                clicked.set(true);
+            }
+        });
         let focused = keys.focused.get();
         if !focused && !crate::a11y::active() {
             return el;
@@ -753,7 +962,7 @@ impl super::sidebar::Sidebar {
         let at = Rc::new(Cell::new(None));
         keys.rows
             .borrow_mut()
-            .insert(key.clone(), (row, Rc::clone(&at)));
+            .insert(key.clone(), (row, Rc::clone(&at), keys.below.get()));
         if !focused {
             return el;
         }

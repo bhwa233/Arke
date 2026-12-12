@@ -74,17 +74,16 @@ pub(super) struct State {
     resets: u64,
     /// The memory had finished loading when last seen
     loaded: bool,
-    /// Last seen default sort and view. Tabs still on the old defaults follow when settings
-    /// change.
-    defaults: (SortSpec, ViewMode),
+    /// Last seen default sort, view and icon size. Tabs still on the old defaults follow when
+    /// settings change.
+    defaults: Defaults,
 }
 
+/// The Settings defaults of a folder's view: sort, view, and the size icons come in.
+pub(super) type Defaults = (SortSpec, ViewMode, IconSize);
+
 impl State {
-    pub(super) const fn new(
-        enabled: bool,
-        store: &FolderViewStore,
-        defaults: (SortSpec, ViewMode),
-    ) -> Self {
+    pub(super) const fn new(enabled: bool, store: &FolderViewStore, defaults: Defaults) -> Self {
         Self {
             enabled,
             applied: false,
@@ -96,10 +95,7 @@ impl State {
     }
 
     /// Takes the Settings defaults `defaults`; returns the ones seen before when they differ.
-    pub(super) fn new_defaults(
-        &mut self,
-        defaults: (SortSpec, ViewMode),
-    ) -> Option<(SortSpec, ViewMode)> {
+    pub(super) fn new_defaults(&mut self, defaults: Defaults) -> Option<Defaults> {
         (defaults != self.defaults).then(|| std::mem::replace(&mut self.defaults, defaults))
     }
 }
@@ -172,7 +168,7 @@ impl Explorer {
         // Only the field: the listing about to be requested comes sorted this way, and the folder
         // being left shouldn't be re-sorted for the moment it stays on screen.
         self.sort = sort;
-        self.set_icon_size(remembered.map_or_else(IconSize::default, |v| v.icons));
+        self.set_icon_size(remembered.map_or(self.folder_view.defaults.2, |v| v.icons));
         self.set_view_mode(view, cx);
     }
 
@@ -189,7 +185,7 @@ impl Explorer {
     /// The sort and view of a folder with no remembered view: the Settings defaults, except
     /// Downloads, which is newest first like in File Explorer.
     fn unremembered_view(&self, path: &Path) -> (SortSpec, ViewMode) {
-        let (sort, view) = self.folder_view.defaults;
+        let (sort, view, _) = self.folder_view.defaults;
         if self.is_downloads(path) {
             return (
                 SortSpec::by(SortColumn::Modified, false, sort.mixed)
@@ -297,11 +293,12 @@ impl Explorer {
             if self.folder_view.applied {
                 self.folder_view.applied = false;
                 let here = self.display_path().map(Path::to_path_buf);
-                let (sort, view) = here
-                    .as_deref()
-                    .map_or(self.folder_view.defaults, |p| self.unremembered_view(p));
+                let (sort, view) = here.as_deref().map_or(
+                    (self.folder_view.defaults.0, self.folder_view.defaults.1),
+                    |p| self.unremembered_view(p),
+                );
                 self.folder_view.downloads = here.as_deref().is_some_and(|p| self.is_downloads(p));
-                self.show_view(sort, view, IconSize::default(), cx);
+                self.show_view(sort, view, self.folder_view.defaults.2, cx);
             }
         }
         if loaded && !self.folder_view.loaded {

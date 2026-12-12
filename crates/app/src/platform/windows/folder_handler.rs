@@ -311,14 +311,30 @@ pub(crate) fn describe() -> Vec<String> {
 
 /// `arke --restore-explorer`: undoes the registration and turns the setting off so it is not
 /// registered again at the next start. Returns whether everything worked.
+///
+/// The one time a portable copy changes the registry (#345): it may be the only Arke left when
+/// the one that opened folders was deleted, and then no folder opens. What it undoes is the other
+/// copy's, so it goes by that one's backup and settings in `%APPDATA%\Arke`, not its own.
 pub(crate) fn restore_cli() -> bool {
-    let restored = match Handler::real() {
-        Some(handler) => handler.restore(),
-        None => false,
+    if !allowed_here(|name| std::env::var_os(name).is_some()) {
+        return false;
+    }
+    let (Ok(exe), Some(roaming)) = (std::env::current_exe(), crate::paths::roaming_root()) else {
+        return false;
     };
-    let setting = crate::settings::default_path()
-        .is_none_or(|path| crate::settings::turn_off_takeover(&path));
-    restored && setting
+    restore_from(
+        Arc::new(super::registry::UserRegistry),
+        &roaming.join(crate::paths::APP_DIR),
+        exe,
+    )
+}
+
+/// Undoes the registration by the backup in the settings folder `dir`, and turns the setting
+/// there off.
+fn restore_from(registry: Arc<dyn Registry>, dir: &Path, exe: PathBuf) -> bool {
+    let backup = Arc::new(FileBackup(dir.join(folder_handler::BACKUP_FILE)));
+    let restored = Handler::new(registry, backup, exe).restore();
+    crate::settings::turn_off_takeover(&dir.join("settings.json")) && restored
 }
 
 /// Why File Explorer could not be made the folder handler again.
@@ -378,6 +394,36 @@ mod tests {
         assert!(allowed_here(|_| false));
         assert!(!allowed_here(|n| n == "ARKE_TAKEOVER_TEST_ROOT"));
         assert!(!allowed_here(|n| n == "ARKE_NO_FOLDER_HANDLER"));
+    }
+
+    /// `--restore-explorer` from another copy of Arke (a portable one) undoes what a deleted copy
+    /// registered, by that copy's backup, and turns its setting off so it doesn't come back.
+    #[test]
+    fn another_copy_restores_by_the_backup_and_settings_it_finds() {
+        let reg = Arc::new(MemoryRegistry::default());
+        reg.put(DIR_CMD, "", r#""D:\Other\fm.exe" "%1""#);
+        let before = reg.snapshot();
+        let tmp = tempfile::tempdir().unwrap();
+        let settings = tmp.path().join("settings.json");
+        std::fs::write(&settings, r#"{"open_folders_in_arke":true}"#).unwrap();
+        let backup = FileBackup(tmp.path().join(folder_handler::BACKUP_FILE));
+        let gone = Path::new(r"C:\Gone\arke.exe");
+        folder_handler::apply_mode(&*reg, &backup, gone, true, VerbMode::Command).unwrap();
+        assert!(reg.text(DIR_CMD, "").is_some_and(|t| t.contains("Gone")));
+
+        assert!(restore_from(
+            Arc::clone(&reg) as Arc<dyn Registry>,
+            tmp.path(),
+            PathBuf::from(r"E:\usb\arke.exe"),
+        ));
+        assert_eq!(reg.snapshot(), before);
+        assert!(backup.load().unwrap().is_none());
+        let saved = std::fs::read_to_string(&settings).unwrap();
+        assert!(
+            !saved.contains(r#""open_folders_in_arke": true"#),
+            "{saved}"
+        );
+        assert!(!saved.contains(r#""open_folders_in_arke":true"#), "{saved}");
     }
 
     #[gpui::test]

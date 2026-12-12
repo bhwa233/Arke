@@ -357,6 +357,8 @@ impl crate::settings::Session {
                     synced: false,
                     home: side == selected && tab.home,
                     page: if side == selected { tab.page } else { None },
+                    name: None,
+                    expanded: Vec::new(),
                     other: serde_json::Map::new(),
                 });
             }

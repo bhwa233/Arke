@@ -439,6 +439,53 @@ fn a_long_name_stays_on_its_tile(cx: &mut TestAppContext) {
     assert!(!drawn(cx, "favorite-row-1"), "not a row");
 }
 
+/// #1045: F2 right after clicking a favorite renames the favorite, as File Explorer renames the
+/// navigation pane's item just clicked; with a file selected in the list, F2 renames the file.
+#[gpui::test]
+fn f2_after_clicking_a_favorite_renames_it(cx: &mut TestAppContext) {
+    let (ws, cx) = window(cx);
+    change(cx, |st| st.favorites = Some(vec![p("a"), p("b")]));
+    refresh(cx);
+    let tile = cx.debug_bounds("tile-slot-0").expect("the tile");
+    cx.simulate_click(tile.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    refresh(cx);
+    cx.simulate_keystrokes("f2");
+    cx.run_until_parked();
+    assert!(
+        ws.update(cx, |ws, cx| ws
+            .sidebar()
+            .read(cx)
+            .favorite_rename_box(&p("a")))
+            .is_some(),
+        "the favorite's name is edited"
+    );
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+
+    // An item selected in the list: F2 renames it, not the favorite.
+    let view = ws.update(cx, |ws, _| ws.active_view().clone());
+    view.update(cx, |v, cx| {
+        v.navigate(PathBuf::from(r"C:\w"), NavKind::New, cx);
+    });
+    wait_until(cx, &view, "the folder", loaded(r"C:\w"));
+    cx.simulate_keystrokes("down");
+    cx.run_until_parked();
+    cx.simulate_keystrokes("f2");
+    cx.run_until_parked();
+    assert!(
+        view.update(cx, |v, _| v.renaming.is_some()),
+        "the file is renamed"
+    );
+    assert!(
+        ws.update(cx, |ws, cx| ws
+            .sidebar()
+            .read(cx)
+            .favorite_rename_box(&p("a")))
+            .is_none()
+    );
+}
+
 /// #259: "Rename" in a favorite's menu gives it a name of its own on its tile or row; the folder
 /// keeps its name everywhere else, an empty name brings the folder's back, and removing the
 /// favorite forgets it.
@@ -508,6 +555,29 @@ fn a_favorite_is_renamed_where_it_shows(cx: &mut TestAppContext) {
     // Taken off the favorites, it forgets its name.
     change(cx, |st| st.unpin(&p("c"), &[]));
     assert!(current(cx).favorite_names.is_empty());
+}
+
+/// #1045: a press in the sidebar's empty space, which takes no keyboard, ends a rename and keeps
+/// what was typed; and the tile's icon doesn't move for the box.
+#[gpui::test]
+fn a_press_in_the_sidebars_empty_space_keeps_the_new_name(cx: &mut TestAppContext) {
+    let (ws, cx) = window(cx);
+    change(cx, |st| st.favorites = Some(vec![p("a")]));
+    refresh(cx);
+    let before = bounds(cx, "tile-slot-0");
+    rename_from_menu(cx, "tile-slot-0");
+    assert_eq!(bounds(cx, "tile-slot-0"), before);
+    let input = ws
+        .update(cx, |ws, cx| {
+            ws.sidebar().read(cx).favorite_rename_box(&p("a"))
+        })
+        .expect("the box is open");
+    input.update(cx, |input, cx| input.set_text("Alpha", cx));
+    let empty = gpui::point(before.center().x, gpui::px(700.));
+    cx.simulate_click(empty, gpui::Modifiers::none());
+    cx.run_until_parked();
+    refresh(cx);
+    assert!(drawn(cx, "tile Alpha") && !drawn(cx, "place-rename-box"));
 }
 
 /// Escape leaves a favorite's name as it was.

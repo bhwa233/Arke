@@ -1539,6 +1539,11 @@ pub trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
     /// Initialize the accessibility adapter with callbacks.
     fn a11y_init(&self, _callbacks: A11yCallbacks) {}
 
+    /// Arke: shows a window opened to be shown that the platform kept hidden until its
+    /// accessibility adapter existed ([`Self::a11y_init`]), or until now when there is none.
+    /// Called once, right after `a11y_init`; nothing for a platform that shows it on opening.
+    fn show_deferred(&self) {}
+
     /// Provide a TreeUpdate to the accessibility adapter.
     fn a11y_tree_update(&self, _tree_update: accesskit::TreeUpdate) {}
 
@@ -2846,6 +2851,12 @@ pub struct WindowParams {
 
     #[cfg_attr(any(target_os = "linux", target_os = "freebsd"), allow(dead_code))]
     pub show: bool,
+
+    /// Arke: the window opens maximized (`WindowBounds::Maximized`; `bounds` are then its
+    /// restore bounds). The Windows backend shows it maximized at once instead of showing it
+    /// at `bounds` and maximizing a moment later (#244).
+    #[cfg_attr(any(target_os = "linux", target_os = "freebsd"), allow(dead_code))]
+    pub maximized: bool,
 
     /// An image to set as the window icon (x11 only)
     #[cfg_attr(feature = "wayland", allow(dead_code))]

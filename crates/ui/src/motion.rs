@@ -50,7 +50,7 @@ use gpui::{
 };
 
 /// A control changing state in place.
-pub(crate) const FAST: Duration = Duration::from_millis(120);
+pub const FAST: Duration = Duration::from_millis(120);
 /// A context menu appearing.
 pub(crate) const MENU: Duration = Duration::from_millis(80);
 /// A surface entering or moving.

@@ -798,6 +798,89 @@ fn tab_in_the_path_bar_completes_typed_text_then_moves_on(cx: &mut TestAppContex
     assert!(stop(&ws, cx).starts_with("toolbar:"), "{}", stop(&ws, cx));
 }
 
+/// Whether a screen reader was told `text` (a status line read as it changes).
+fn told(cx: &mut VisualTestContext, text: &str) -> bool {
+    screen::connect(cx);
+    screen::Screen::read(cx)
+        .with_role("Status")
+        .any(|n| n.label() == text)
+}
+
+/// #836: Shift+Alt with the arrows moves the favorite under the cursor, as a drag does: a tile
+/// among the tiles, a folder of the list in the list, Home and End to the first or last place.
+/// The order is saved, the cursor stays on the favorite, and a screen reader is told where it
+/// went. A row that isn't a favorite doesn't move.
+#[gpui::test]
+fn shift_alt_arrows_move_a_favorite_in_the_sidebar(cx: &mut TestAppContext) {
+    let (ws, cx) = window(cx);
+    let p = |s: &str| PathBuf::from(s);
+    cx.update(|_, cx| {
+        crate::settings::SettingsStore::global(cx).update(cx, |s, cx| {
+            s.update(
+                |st| {
+                    st.favorites = Some(vec![p(r"C:\music"), p(r"C:\work"), p(r"D:\games")]);
+                    st.pinned = vec![p(r"C:\work\reports"), p(r"D:\")];
+                },
+                cx,
+            );
+        });
+    });
+    refresh(cx);
+    let tiles = |cx: &mut VisualTestContext| settings(cx).favorites.unwrap_or_default();
+    let walk_to = |cx: &mut VisualTestContext, row: &str| {
+        key(cx, "home");
+        for _ in 0..40 {
+            if cursor(&ws, cx).as_deref() == Some(row) {
+                return;
+            }
+            key(cx, "down");
+        }
+        panic!("{row} isn't walked to: on {:?}", cursor(&ws, cx));
+    };
+    key(cx, "f6");
+    let music = r"tile-C:\music";
+    walk_to(cx, music);
+
+    key(cx, "alt-shift-down");
+    assert_eq!(tiles(cx), [p(r"C:\work"), p(r"C:\music"), p(r"D:\games")]);
+    assert_eq!(
+        cursor(&ws, cx).as_deref(),
+        Some(music),
+        "the cursor stays on it"
+    );
+    assert!(told(cx, &t!("a11y.position", position = "2", count = "3")));
+    key(cx, "alt-shift-end");
+    assert_eq!(tiles(cx), [p(r"C:\work"), p(r"D:\games"), p(r"C:\music")]);
+    assert!(told(cx, &t!("a11y.position", position = "3", count = "3")));
+    key(cx, "alt-shift-down");
+    assert_eq!(
+        tiles(cx),
+        [p(r"C:\work"), p(r"D:\games"), p(r"C:\music")],
+        "already last"
+    );
+    key(cx, "alt-shift-home");
+    assert_eq!(tiles(cx), [p(r"C:\music"), p(r"C:\work"), p(r"D:\games")]);
+    assert_eq!(cursor(&ws, cx).as_deref(), Some(music));
+    assert!(told(cx, &t!("a11y.position", position = "1", count = "3")));
+
+    // A folder of the list moves in the list.
+    let reports = r"ftree-0-C:\work\reports";
+    walk_to(cx, reports);
+    key(cx, "alt-shift-down");
+    assert_eq!(settings(cx).pinned, [p(r"D:\"), p(r"C:\work\reports")]);
+    assert_eq!(cursor(&ws, cx).as_deref(), Some(reports));
+    assert!(told(cx, &t!("a11y.position", position = "2", count = "2")));
+    key(cx, "alt-shift-up");
+    assert_eq!(settings(cx).pinned, [p(r"C:\work\reports"), p(r"D:\")]);
+
+    // A folder under This PC isn't a favorite: nothing moves.
+    walk_to(cx, r"tree-1-C:\work");
+    key(cx, "alt-shift-up");
+    assert_eq!(tiles(cx), [p(r"C:\music"), p(r"C:\work"), p(r"D:\games")]);
+    assert_eq!(settings(cx).pinned, [p(r"C:\work\reports"), p(r"D:\")]);
+    assert_eq!(cursor(&ws, cx).as_deref(), Some(r"tree-1-C:\work"));
+}
+
 /// The sidebar's rows follow the density like the file list (#438): compact rows in compact
 /// density, the standard height otherwise (comfortable keeps it, as before).
 #[gpui::test]
@@ -831,4 +914,41 @@ fn sidebar_rows_follow_the_density(cx: &mut TestAppContext) {
     // Icons: compact rows of tiles sit 4 px closer; the others keep the tile's height.
     assert_eq!(tiles[0], tiles[1] - gpui::px(4.));
     assert_eq!(tiles[1], tiles[2]);
+}
+
+/// #795: F2 on a favorite in the sidebar renames it, as its menu's Rename does; the keyboard goes
+/// back to the row after.
+#[gpui::test]
+fn f2_renames_a_favorite_in_the_sidebar(cx: &mut TestAppContext) {
+    let (ws, cx) = window(cx);
+    let p = |s: &str| PathBuf::from(s);
+    cx.update(|_, cx| {
+        crate::settings::SettingsStore::global(cx).update(cx, |s, cx| {
+            s.update(
+                |st| st.favorites = Some(vec![p(r"C:\music"), p(r"C:\work")]),
+                cx,
+            );
+        });
+    });
+    refresh(cx);
+    key(cx, "f6");
+    key(cx, "home");
+    let music = r"tile-C:\music";
+    for _ in 0..40 {
+        if cursor(&ws, cx).as_deref() == Some(music) {
+            break;
+        }
+        key(cx, "down");
+    }
+    assert_eq!(cursor(&ws, cx).as_deref(), Some(music));
+    key(cx, "f2");
+    cx.simulate_input("Tunes");
+    key(cx, "enter");
+    assert_eq!(
+        settings(cx).favorite_name(&p(r"C:\music")),
+        Some("Tunes"),
+        "renamed"
+    );
+    assert_eq!(stop(&ws, cx), "sidebar", "the keyboard is back on the row");
+    assert_eq!(cursor(&ws, cx).as_deref(), Some(music));
 }

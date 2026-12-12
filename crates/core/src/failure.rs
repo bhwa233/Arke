@@ -32,6 +32,8 @@ pub enum FailReason {
     BadNameInside,
     /// Not enough free space.
     DiskFull,
+    /// The file is bigger than the destination's file system can hold: over 4 GB on FAT32 (#1015).
+    TooBigForDrive,
     /// The network location can't be reached.
     Offline,
     /// The item no longer exists. Deleting it counts as done.
@@ -46,8 +48,34 @@ pub enum FailReason {
     /// attributes), as on a FAT or exFAT drive, so the copy engine left it out. File Explorer asks
     /// whether to go on without them; Arke keeps the item back and asks too.
     PropertiesLost,
+    /// A Recycle Bin item still refused after waiting a moment (access denied): the shell, the
+    /// indexer or an antivirus scan usually holds a file for a while right after it was recycled,
+    /// so this reads "try again in a moment" rather than "no permission" ([`in_recycle_bin`]).
+    StillBusy,
     /// Anything else; the system message explains it.
     Other,
+}
+
+/// The reason for a failure while emptying the Recycle Bin: access denied there is almost always
+/// something still holding the just-recycled file, so it becomes [`FailReason::StillBusy`]. Every
+/// other reason stays as it is, and access denied elsewhere keeps meaning "no permission".
+#[must_use]
+pub const fn in_recycle_bin(reason: FailReason) -> FailReason {
+    match reason {
+        FailReason::AccessDenied => FailReason::StillBusy,
+        other => other,
+    }
+}
+
+/// Whether a Win32 error is one that often passes by itself within moments (a file just
+/// released by the shell, the indexer or an antivirus scan): access denied, a sharing violation
+/// or a lock violation. Deleting is worth trying again after a short wait.
+#[must_use]
+pub const fn is_transient_win32(code: u32) -> bool {
+    matches!(
+        code,
+        ERROR_ACCESS_DENIED | ERROR_SHARING_VIOLATION | ERROR_LOCK_VIOLATION
+    )
 }
 
 const ERROR_FILE_NOT_FOUND: u32 = 2;
@@ -116,6 +144,9 @@ pub const fn from_hresult(hr: i32) -> FailReason {
         0x8027_0036 | 0x8027_0037 | 0x8027_003A => FailReason::NoRecycleBin,
         // COPYENGINE_E_DISK_FULL, _DISK_FULL_CLEAN, _REMOVABLE_FULL
         0x8027_0032 | 0x8027_0033 | 0x8027_000E => FailReason::DiskFull,
+        // COPYENGINE_E_FILE_TOO_LARGE. Not Win32's ERROR_FILE_TOO_LARGE, which is WebDAV's own
+        // limit on downloads.
+        0x8027_000D => FailReason::TooBigForDrive,
         // COPYENGINE_E_NET_DISCONNECT_SRC / _DEST
         0x8027_0025 | 0x8027_0026 => FailReason::Offline,
         // COPYENGINE_E_PATH_NOT_FOUND_SRC
@@ -188,6 +219,20 @@ mod tests {
     }
 
     #[test]
+    fn the_bin_calls_access_denied_busy_and_nothing_else() {
+        assert_eq!(
+            in_recycle_bin(FailReason::AccessDenied),
+            FailReason::StillBusy
+        );
+        assert_eq!(in_recycle_bin(FailReason::InUse), FailReason::InUse);
+        assert_eq!(in_recycle_bin(FailReason::ReadOnly), FailReason::ReadOnly);
+        // Elsewhere it still means no permission.
+        assert_eq!(from_win32(5), FailReason::AccessDenied);
+        assert!(is_transient_win32(5) && is_transient_win32(32) && is_transient_win32(33));
+        assert!(!is_transient_win32(2) && !is_transient_win32(19) && !is_transient_win32(206));
+    }
+
+    #[test]
     fn copy_engine_errors_have_reasons() {
         let hr = |v: u32| from_hresult(v.cast_signed());
         assert_eq!(hr(0x8027_0027), FailReason::InUse);
@@ -199,6 +244,8 @@ mod tests {
         assert_eq!(hr(0x8027_0036), FailReason::NoRecycleBin);
         assert_eq!(hr(0x8027_0037), FailReason::NoRecycleBin);
         assert_eq!(hr(0x8027_0023), FailReason::Gone);
+        assert_eq!(hr(0x8027_000D), FailReason::TooBigForDrive);
+        assert_eq!(hr(0x8007_00DF), FailReason::Other);
         // What the destination can't keep (an exFAT drive): streams, extended attributes,
         // properties.
         assert_eq!(hr(0x8027_002D), FailReason::PropertiesLost);

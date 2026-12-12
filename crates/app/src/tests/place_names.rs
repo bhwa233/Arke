@@ -34,6 +34,14 @@ fn names(cx: &mut VisualTestContext) -> Vec<(String, String)> {
 /// A window on `C:\a`, with a mapped drive `Z:` (default name `docs (\\nas)`), a local drive and
 /// the share `\\nas\docs` among the recent network places.
 fn window(cx: &mut TestAppContext) -> (Entity<Workspace>, &mut VisualTestContext) {
+    window_with(cx, Vec::new())
+}
+
+/// [`window`], with `more` among the places the shell lists too.
+fn window_with(
+    cx: &mut TestAppContext,
+    more: Vec<Place>,
+) -> (Entity<Workspace>, &mut VisualTestContext) {
     let fs = FakeFs::new();
     fs.insert_many(r"C:\a", 1);
     fs.insert_dir(DRIVE, Vec::new());
@@ -57,6 +65,7 @@ fn window(cx: &mut TestAppContext) -> (Entity<Workspace>, &mut VisualTestContext
             },
         },
     ]);
+    shell.extra_places.lock().extend(more);
     let (ws, cx) = setup_workspace_with(cx, fs, shell, r"C:\a");
     let view = ws.update(cx, |ws, _| ws.active_view().clone());
     wait_until(cx, &view, "load", |v| {
@@ -249,6 +258,52 @@ fn a_network_place_is_renamed_and_forgotten_with_its_name(cx: &mut TestAppContex
     assert!(sidebar_shows(cx, "Team files"));
     change(cx, |st| st.forget_share(Path::new(SHARE)));
     assert!(names(cx).is_empty());
+}
+
+/// A Windows network location shortcut and a remembered visit to the same share are one place in
+/// the Network list, not two.
+#[gpui::test]
+fn a_share_with_a_network_shortcut_is_listed_once(cx: &mut TestAppContext) {
+    let shortcut = Place {
+        label: "Team files".into(),
+        path: PathBuf::from(r"\\NAS\Docs"),
+        kind: PlaceKind::Drive {
+            remote: true,
+            space: None,
+        },
+    };
+    let (_ws, cx) = window_with(cx, vec![shortcut]);
+    assert!(sidebar_shows(cx, "Team files"), "the shortcut is listed");
+    assert!(
+        !sidebar_shows(cx, SHARE_ROW),
+        "the visited share is the same place and is not listed again"
+    );
+}
+
+/// A share the user removed stays removed when it is opened again.
+#[gpui::test]
+fn a_removed_share_stays_removed_when_visited(cx: &mut TestAppContext) {
+    let (_ws, cx) = window(cx);
+    assert!(sidebar_shows(cx, SHARE_ROW));
+    change(cx, |st| st.forget_share(Path::new(SHARE)));
+    change(cx, |st| st.remember_share(Path::new(r"\\nas\docs\sub")));
+    assert!(!sidebar_shows(cx, SHARE_ROW));
+}
+
+/// #250: typing a removed share in the path bar is asking for it, so it is listed again.
+#[gpui::test]
+fn a_removed_share_comes_back_when_typed(cx: &mut TestAppContext) {
+    let (ws, cx) = window(cx);
+    change(cx, |st| st.forget_share(Path::new(SHARE)));
+    refresh(cx);
+    assert!(!sidebar_shows(cx, SHARE_ROW));
+    cx.simulate_keystrokes("ctrl-l");
+    cx.simulate_input(SHARE);
+    cx.simulate_keystrokes("enter");
+    let view = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &view, "the share", loaded(SHARE));
+    refresh(cx);
+    assert!(sidebar_shows(cx, SHARE_ROW));
 }
 
 /// The name is the drive's name everywhere: tab title, window title, breadcrumb root, and the
@@ -595,4 +650,33 @@ fn home_follows_hidden_network(cx: &mut TestAppContext) {
     change(cx, |st| st.set_hidden(SidebarSection::Network, false));
     refresh(cx);
     assert!(share_drawn(cx), "shown again: the share is back");
+}
+
+/// #795: F2 on a mapped drive in the sidebar opens the same rename box as its menu's Rename.
+#[gpui::test]
+fn f2_renames_a_mapped_drive_in_the_sidebar(cx: &mut TestAppContext) {
+    let (ws, cx) = window(cx);
+    let at = |cx: &mut VisualTestContext| ws.update(cx, |ws, cx| ws.sidebar().read(cx).cursor());
+    cx.simulate_keystrokes("f6 home");
+    cx.run_until_parked();
+    let row = r"tree-0-Z:\";
+    for _ in 0..40 {
+        if at(cx).as_deref() == Some(row) {
+            break;
+        }
+        cx.simulate_keystrokes("down");
+        cx.run_until_parked();
+    }
+    assert_eq!(at(cx).as_deref(), Some(row));
+    cx.simulate_keystrokes("f2");
+    cx.run_until_parked();
+    let input = ws
+        .update(cx, |ws, cx| {
+            ws.sidebar().read(cx).place_rename_input(Path::new(DRIVE))
+        })
+        .expect("F2 opened the rename box");
+    input.update(cx, |input, cx| input.set_text("Backup".to_owned(), cx));
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    assert!(sidebar_shows(cx, "Backup (Z:)"), "renamed");
 }

@@ -148,18 +148,40 @@ impl Workspace {
 
     /// The title row (search box, window buttons) over the tab's panes. The active pane draws it,
     /// with its own search box; it spans both panes of a split, so splitting doesn't move it.
+    /// With the tabs in the title bar the window draws the title row (`title_bar.rs`), and the
+    /// search is in each pane's path box.
     pub(super) fn render_panes(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
-        let view = self.active_view().clone();
-        let title = self.title_layout.clone();
-        let leading = Some(self.title_workspaces_control(cx));
-        let title_row = view.update(cx, |e, cx| e.render_title_row(&title, leading, window, cx));
+        if self.groups.layout.is_split() {
+            return self.render_groups(window, cx);
+        }
+        let title_row = (!Self::tabs_in_title(cx)).then(|| {
+            let view = self.active_view().clone();
+            let title = self.title_layout.clone();
+            let lead = self.title_workspaces_control(cx);
+            let row = view.update(cx, |e, cx| {
+                e.render_title_row(&title, Some(lead), window, cx)
+            });
+            // Without the sidebar's column (`theme::sidebar_gone`), the row starts with what its
+            // top row had: the mark and Settings.
+            if theme::sidebar_gone() {
+                div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .child(Self::window_lead(cx))
+                    .child(div().flex_1().min_w_0().child(row))
+                    .into_any_element()
+            } else {
+                row
+            }
+        });
         div()
             .flex()
             .flex_col()
             .flex_1()
             .min_w_0()
             .h_full()
-            .child(title_row)
+            .children(title_row)
             .children(self.tab_strip_under_bar(window, cx))
             .child(self.render_pane_area(window, cx))
             .into_any_element()
@@ -167,12 +189,14 @@ impl Workspace {
 
     fn render_pane_area(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let tab = &self.tabs[self.active];
+        // While the layout editor is open a split tab shows both panes, the other one faded
+        // (`edit_layout.rs`): one pane bar is arranged for both, and both draw it.
         if !tab.is_split() {
             return div()
                 .flex_1()
                 .min_h_0()
                 .w_full()
-                .child(tab.panes[0].view.clone())
+                .child(tab.view().clone())
                 .into_any_element();
         }
         // Flush hairline divider inside the unified paper: 1 px resting line with an 8 px hit

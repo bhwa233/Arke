@@ -12,6 +12,10 @@
 //! Every button is a Tab stop, each row's choices too, and Enter and Space press the one with the
 //! keyboard as a click does: Enter on the press, Space on the release, as in the confirmation
 //! dialog. It opens with the keyboard on Continue, so a screen reader is in it at once (#795).
+//!
+//! Every choice made is read out, for one item or for all, the same one again too; after a choice
+//! for all also that Continue starts it. The keyboard stays where it is: moved to Continue, a
+//! second Enter would replace files before that was heard.
 
 use std::cell::RefCell;
 use std::collections::{HashMap, VecDeque};
@@ -114,11 +118,19 @@ struct Dialog {
     keys: RefCell<HashMap<Press, FocusHandle>>,
     /// The button Space went down on; it is pressed when Space comes up on it.
     space_down: Option<Press>,
+    /// What a screen reader is told about the last choice, and how many there were, so the same
+    /// choice again is read out again.
+    said: (usize, Option<String>),
     scroll: UniformListScrollHandle,
     scrollbar: ScrollbarDrag,
 }
 
 impl Dialog {
+    /// Reads `text` out.
+    fn say(&mut self, text: String) {
+        self.said = (self.said.0 + 1, Some(text));
+    }
+
     /// The focus of `press`'s button, made the first time it is asked for: a Tab stop (an
     /// element's `tab_index` doesn't make a focus it is given one, only one it makes itself).
     fn key(&self, press: Press, cx: &App) -> FocusHandle {
@@ -266,6 +278,7 @@ impl Explorer {
                 focus: cx.focus_handle(),
                 keys: RefCell::default(),
                 space_down: None,
+                said: (0, None),
                 scroll: UniformListScrollHandle::new(),
                 scrollbar: ScrollbarDrag::default(),
             };
@@ -435,17 +448,19 @@ impl Explorer {
         let Some(open) = self.confirm_dialog.conflicts.open.as_mut() else {
             return;
         };
-        let allowed = open
-            .ask
-            .scan
-            .conflicts
-            .get(ix)
-            .is_some_and(|c| c.allows(choice));
-        if let (true, Some(slot)) = (allowed, open.choices.get_mut(ix)) {
+        let (Some(conflict), Some(slot)) =
+            (open.ask.scan.conflicts.get(ix), open.choices.get_mut(ix))
+        else {
+            return;
+        };
+        if conflict.allows(choice) {
             *slot = choice;
             open.cursor = ix;
-            cx.notify();
         }
+        // The choice it has now: its own still, when it doesn't allow the one asked for.
+        let said = crate::a11y::item_label(&conflict.rel, &[choice_label(*slot)]);
+        open.say(said);
+        cx.notify();
     }
 
     /// Sets the choice of the keys' row.
@@ -495,11 +510,28 @@ impl Explorer {
         let Some(open) = self.confirm_dialog.conflicts.open.as_mut() else {
             return;
         };
+        let mut set = 0;
         for (slot, conflict) in open.choices.iter_mut().zip(&open.ask.scan.conflicts) {
             if conflict.allows(choice) {
                 *slot = choice;
+                set += 1;
             }
         }
+        let total = open.choices.len();
+        let count = if set == total {
+            format_count(set)
+        } else {
+            format!("{} / {}", format_count(set), format_count(total))
+        };
+        open.say(
+            t!(
+                "conflict.said_all",
+                count = count,
+                choice = choice_label(choice),
+                go = t!("conflict.go")
+            )
+            .into_owned(),
+        );
         cx.notify();
     }
 
@@ -607,6 +639,9 @@ impl Explorer {
             .max_h(viewport.height - margin * 2.)
             .child(
                 div()
+                    .id("conflict-all")
+                    .a11y(gpui::Role::Group, t!("conflict.for_all"))
+                    .a11y_announce_each(open.said.0, || open.said.1.clone())
                     // Enter on one of these buttons presses it, not Go.
                     .key_context(crate::components::dialog::BUTTONS_CONTEXT)
                     .flex_none()

@@ -314,27 +314,52 @@ impl Properties {
             }
         }
         if let Some(target) = self.loaded.as_ref().and_then(|l| l.target.clone()) {
-            let shown = target.display().to_string();
-            rows.push(field(
-                t!("props.shortcut_target").to_string(),
-                div()
-                    .id("props-target")
-                    .debug_selector(|| "props-target".to_owned())
-                    .a11y_row_button(shown.clone().into())
-                    .key_stop()
-                    .cursor_pointer()
-                    .text_size(theme::fs_13())
-                    .text_color(theme::signal())
-                    .hover(gpui::Styled::underline)
-                    .child(shown)
-                    .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
-                        Self::reveal(&target, cx);
-                    }))
-                    .into_any_element(),
-                ROW_H + 8.,
+            rows.push(Self::target_row(
+                "props-target",
+                t!("props.shortcut_target").into_owned(),
+                target,
+                cx,
+            ));
+        }
+        // A symbolic link's or junction's target is here too, not only behind "Windows
+        // properties".
+        if let Some(target) = self.loaded.as_ref().and_then(|l| l.link_target.clone()) {
+            rows.push(Self::target_row(
+                "props-link-target",
+                t!("col.link_target").into_owned(),
+                target,
+                cx,
             ));
         }
         card(Icon::Info, t!("props.general").into_owned(), rows)
+    }
+
+    /// A row naming where an item points; clicking it shows that place in a window.
+    fn target_row(
+        id: &'static str,
+        label: String,
+        target: std::path::PathBuf,
+        cx: &mut Context<Self>,
+    ) -> CardRow {
+        let shown = target.display().to_string();
+        field(
+            label,
+            div()
+                .id(id)
+                .debug_selector(move || id.to_owned())
+                .a11y_row_button(shown.clone().into())
+                .key_stop()
+                .cursor_pointer()
+                .text_size(theme::fs_13())
+                .text_color(theme::signal())
+                .hover(gpui::Styled::underline)
+                .child(shown)
+                .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
+                    Self::reveal(&target, cx);
+                }))
+                .into_any_element(),
+            ROW_H + 8.,
+        )
     }
 
     fn drive_rows(drive: &Drive) -> Vec<CardRow> {
@@ -413,7 +438,7 @@ impl Properties {
                 .child(button(
                     "props-change-app",
                     t!("props.change"),
-                    cx.listener(|this, _: &ClickEvent, window, _| this.change_app(window)),
+                    cx.listener(|this, _: &ClickEvent, window, _| this.change_default_app(window)),
                 ))
                 .into_any_element(),
             ROW_H + 4.,

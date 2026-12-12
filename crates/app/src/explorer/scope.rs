@@ -1018,15 +1018,18 @@ impl Explorer {
         .into_owned()
     }
 
+    /// `always`: the chip leading the search box in the path box (tabs in the title bar), shown
+    /// whatever the scope, with a ▾ saying it opens the search panel.
     pub(super) fn render_scope_chip(
         &self,
         focused: bool,
+        always: bool,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let scope = self.scope();
         let here = scope == Scope::Here;
         // "This folder" shows while the box holds a query, so the box says where it filters.
-        if here && self.query.is_empty() {
+        if here && self.query.is_empty() && !always {
             return None;
         }
         Some(
@@ -1062,7 +1065,27 @@ impl Explorer {
                             theme::signal()
                         }),
                 )
-                .child(self.scope_chip_label())
+                .when(!always, |d| d.child(self.scope_chip_label()))
+                // In the path box a long folder name is cut short, so the query keeps its room.
+                .when(always, |d| {
+                    d.max_w(crate::theme::scaled_px(160.))
+                        .child(
+                            div()
+                                .min_w_0()
+                                .truncate()
+                                .child(self.scope_chip_label()),
+                        )
+                        .child(
+                            svg()
+                                .path(Icon::ChevronRight.path())
+                                .size(theme::icon_sm())
+                                .flex_none()
+                                .with_transformation(gpui::Transformation::rotate(
+                                    gpui::radians(std::f32::consts::FRAC_PI_2),
+                                ))
+                                .text_color(theme::text_subtle()),
+                        )
+                })
                 // No tooltip while the strip it opens is showing: it would cover the strip.
                 .when(
                     !(focused && (self.query.is_empty() || self.panel.strip_open)),

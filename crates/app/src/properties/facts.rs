@@ -184,6 +184,14 @@ impl Properties {
                         .map_or_else(|| t!("props.calculating").into_owned(), Self::contains_text),
                 ));
             }
+            // A picture's size in pixels, which was only in the line under the name.
+            if let Some(photo) = loaded.photo.as_ref() {
+                out.push(InfoRow::plain(
+                    "props-dimensions",
+                    t!("preview.dimensions"),
+                    format!("{} × {}", photo.width, photo.height),
+                ));
+            }
         }
         if let Some(row) = single {
             let time = |t: Option<std::time::SystemTime>| t.map(|t| shell.format_time(t));

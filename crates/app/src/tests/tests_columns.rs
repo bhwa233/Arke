@@ -517,6 +517,100 @@ fn link_target_column_and_go_to_target(cx: &mut TestAppContext) {
     });
 }
 
+/// A folder of pictures at `dir`: each of `shapes` is a PNG of that width and height, named in
+/// order `a.png`, `b.png`..., plus a text file. Unique paths per test: the header cache is shared.
+fn dimensions_fs(dir: &str, shapes: &[(u32, u32)]) -> Arc<FakeFs> {
+    let fs = FakeFs::new();
+    let mut entries = vec![file("note.txt", 5)];
+    for (i, &(w, h)) in shapes.iter().enumerate() {
+        let name = format!(
+            "{}.png",
+            char::from(b'a' + u8::try_from(i).expect("few shapes"))
+        );
+        let bytes = png_bytes(w, h);
+        entries.push(file(&name, bytes.len() as u64));
+        fs.set_content(format!(r"{dir}\{name}"), bytes);
+    }
+    fs.insert_dir(dir, entries);
+    fs
+}
+
+/// #151: the Dimensions column is off by default, and a folder shown without it reads no picture
+/// header. Turned on, a picture's row shows its width and height once its header is read in the
+/// background (the screen reader reads them with the row), and a text file shows nothing. Turned
+/// off again, the column goes.
+#[gpui::test]
+fn dimensions_column_shows_picture_sizes_once_read(cx: &mut TestAppContext) {
+    let dir = r"C:\dim151a";
+    let (view, cx) = setup(
+        cx,
+        dimensions_fs(dir, &[(400, 300), (50, 20)]),
+        Arc::new(FakeShell::default()),
+        dir,
+    );
+    wait_until(cx, &view, "load", loaded(dir));
+    for _ in 0..3 {
+        cx.update(|window, _| window.refresh());
+        cx.run_until_parked();
+    }
+    assert_eq!(
+        view.update(cx, |v, _| v.dimension_reads_for_test()),
+        0,
+        "no header is read while the column is off"
+    );
+    let columns = view.update(cx, |v, _| v.header_columns_for_test());
+    assert!(columns.iter().all(|(c, ..)| *c != Col::Dimensions));
+
+    change_settings(cx, |st| st.show_dimensions = true);
+    let row_read = |cx: &mut VisualTestContext, name: &str| -> Option<String> {
+        screen::connect(cx);
+        let start = format!("{name}, ");
+        screen::Screen::read(cx)
+            .with_role("ListBoxOption")
+            .map(|n| n.label().to_owned())
+            .find(|label| label == name || label.starts_with(&start))
+    };
+    wait_screen(cx, "sizes read", |cx| {
+        row_read(cx, "a.png").is_some_and(|row| row.ends_with(", 400 \u{d7} 300"))
+            && row_read(cx, "b.png").is_some_and(|row| row.ends_with(", 50 \u{d7} 20"))
+    });
+    let note = row_read(cx, "note.txt").expect("note.txt's row is listed");
+    assert!(!note.contains('\u{d7}'), "a text file has no size: {note}");
+    assert_eq!(
+        view.update(cx, |v, _| v.dimension_reads_for_test()),
+        2,
+        "only the two pictures were asked for"
+    );
+
+    change_settings(cx, |st| st.show_dimensions = false);
+    let columns = view.update(cx, |v, _| v.header_columns_for_test());
+    assert!(columns.iter().all(|(c, ..)| *c != Col::Dimensions));
+}
+
+/// #151: a click on the Dimensions header sorts by pixel count, largest first (not by width or
+/// by file size), once every picture's header is read.
+#[gpui::test]
+fn dimensions_column_sorts_by_pixel_count(cx: &mut TestAppContext) {
+    let dir = r"C:\dim151b";
+    // 90 000, 40 000 and 100 000 pixels: by width b comes first, by pixels c does.
+    let (view, cx) = setup(
+        cx,
+        dimensions_fs(dir, &[(300, 300), (400, 100), (100, 1000)]),
+        Arc::new(FakeShell::default()),
+        dir,
+    );
+    wait_until(cx, &view, "load", loaded(dir));
+    change_settings(cx, |st| st.show_dimensions = true);
+    click_header(&view, cx, Col::Dimensions, Modifiers::none());
+    wait_until(cx, &view, "sorted by pixels", |v| {
+        names(v) == ["c.png", "a.png", "b.png", "note.txt"]
+    });
+    click_header(&view, cx, Col::Dimensions, Modifiers::none());
+    wait_until(cx, &view, "sorted the other way", |v| {
+        names(v) == ["note.txt", "b.png", "a.png", "c.png"]
+    });
+}
+
 /// #454: widening a column past the pane keeps every column reachable. The list gets a sideways
 /// scroll range (and its scrollbar), the header and the rows move together, and scrolling to the
 /// end brings the last column into view. Narrowing the column again leaves nothing to scroll.

@@ -10,3 +10,6 @@ pub(crate) use super::windows::menu::{
 };
 #[cfg(windows)]
 pub(crate) use super::windows::menu_parts::{drop_handlers, handlers};
+// A file's "Open with" (#821): the apps for its type, and opening it with one of them.
+#[cfg(windows)]
+pub(crate) use super::windows::open_with::{open_with_app, recommended_apps};

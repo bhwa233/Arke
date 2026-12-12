@@ -129,7 +129,28 @@ fn alt_tab_mid_drag_hands_the_files_to_windows(cx: &mut TestAppContext) {
     assert!(shell.dragged_out.lock().is_empty(), "no drag yet");
     cx.update(|_, cx| assert!(!cx.has_active_drag()));
 
-    // Alt+Tab mid-drag.
+    // Esc with Ctrl held: Windows opens Start, which takes the mouse the same way. The drag is
+    // cancelled, as with Esc alone.
+    cx.simulate_mouse_down(start, MouseButton::Left, Modifiers::none());
+    cx.simulate_mouse_move(
+        start + point(px(30.), px(4.)),
+        Some(MouseButton::Left),
+        Modifiers::control(),
+    );
+    cx.run_until_parked();
+    wait_for_drag_image(cx);
+    shell
+        .escape
+        .store(true, std::sync::atomic::Ordering::Relaxed);
+    cx.simulate_event(lost.clone());
+    cx.run_until_parked();
+    assert!(shell.dragged_out.lock().is_empty(), "cancelled");
+    cx.update(|_, cx| assert!(!cx.has_active_drag()));
+
+    // Alt+Tab mid-drag; an Esc from before it doesn't count.
+    shell
+        .escape
+        .store(true, std::sync::atomic::Ordering::Relaxed);
     cx.simulate_mouse_down(start, MouseButton::Left, Modifiers::none());
     cx.simulate_mouse_move(
         start + point(px(30.), px(4.)),
@@ -1365,7 +1386,11 @@ fn files_dropped_on_a_program_open_with_it(cx: &mut TestAppContext) {
     wait_until(cx, &view, "load", loaded(r"C:\d"));
     cx.run_until_parked();
     let program = cx.debug_bounds("row-0").expect("tool.exe's row").center();
-    let x = cx.debug_bounds("row-1").expect("x.txt's row").center();
+    // On its name: the row's blank space would draw a marquee (#917).
+    let x = cx
+        .debug_bounds("name:x.txt")
+        .expect("x.txt's name")
+        .center();
     cx.simulate_mouse_down(x, MouseButton::Left, Modifiers::none());
     cx.simulate_mouse_move(
         x + point(px(30.), px(4.)),

@@ -94,9 +94,11 @@ fn tab(path: &str) -> SessionTab {
         active_pane: 0,
         ratio: 0.5,
         pinned: false,
+        name: None,
         synced: false,
         home: false,
         page: None,
+        expanded: Vec::new(),
         other: serde_json::Map::new(),
     }
 }
@@ -903,6 +905,73 @@ fn folders_visited_before_the_file_is_read_are_written_with_it(cx: &mut TestAppC
     );
 }
 
+/// #1107: a tab pinned in the window, which is then closed, comes back in the next window with
+/// "The last folder" as the start location, in single window mode, and so after every close.
+#[gpui::test]
+fn a_tab_pinned_then_closed_with_the_window_comes_back(cx: &mut TestAppContext) {
+    let fs = fake_fs();
+    no_window_yet(cx);
+    settings(cx, |s| {
+        s.start_location = StartLocation::LastFolder;
+        s.single_window = true;
+    });
+    let services = services(&fs);
+    let open = |cx: &mut TestAppContext, at: Option<&str>| {
+        assert!(cx.update(|cx| crate::app_windows::open_explorer(
+            cx,
+            &services,
+            at.map(p),
+            None,
+            Instant::now()
+        )));
+        settle(cx);
+        workspaces(cx)[0]
+    };
+    let window = open(cx, Some(r"C:\a"));
+    window
+        .update(cx, |ws, window, cx| {
+            ws.open_tab(p(r"C:\b"), 1, true, window, cx);
+        })
+        .unwrap();
+    settle(cx);
+    window.update(cx, |ws, _, cx| ws.toggle_pin(1, cx)).unwrap();
+    settle(cx);
+    for round in 0..2 {
+        let _ = window_close(cx);
+        assert!(workspaces(cx).is_empty());
+        let reopened = open(cx, None);
+        let tabs = tabs_of(reopened, cx);
+        // The last folder is the pinned tab's: one tab, pinned.
+        assert_eq!(tabs, [Some(p(r"C:\b"))], "round {round}");
+        cx.update(|cx| {
+            let ws = reopened.read(cx).unwrap();
+            assert!(
+                pinned_tabs(ws, cx).contains(&true),
+                "round {round}: still pinned"
+            );
+        });
+    }
+    // The last folder is another one: it opens beside the pinned tab, which stays in front.
+    window_close(cx);
+    settings(cx, |s| s.recent.insert(0, p(r"C:\c")));
+    let reopened = open(cx, None);
+    assert_eq!(
+        tabs_of(reopened, cx),
+        [Some(p(r"C:\b")), Some(p(r"C:\c"))],
+        "the pinned tab, then the last folder"
+    );
+}
+
+/// Closes every window, as their close buttons do.
+fn window_close(cx: &mut TestAppContext) -> usize {
+    let windows = workspaces(cx);
+    for window in &windows {
+        let _ = window.update(cx, |_, window, _| window.remove_window());
+    }
+    settle(cx);
+    windows.len()
+}
+
 /// A saved window whose tabs are the given folders, the ones in `pinned` pinned.
 fn saved_window_with_pins(paths: &[&str], pinned: &[&str]) -> SessionWindow {
     SessionWindow {
@@ -1057,4 +1126,125 @@ fn a_pinned_tab_is_saved_when_last_tabs_is_off(cx: &mut TestAppContext) {
             .collect::<Vec<_>>(),
         [vec![p(r"C:\a")]]
     );
+}
+
+/// The emailed log (#913's kind): `.7z` files set to open with Arke. Arke started with one shows it
+/// selected in its folder and says why it doesn't open it, instead of handing it back to Windows,
+/// which started Arke with it again every 130 ms, a window each time. A file of another type still
+/// opens with its program.
+#[gpui::test]
+fn a_file_that_opens_with_arke_is_shown_not_handed_back(cx: &mut TestAppContext) {
+    let fs = fake_fs();
+    fs.insert_dir(r"C:\dl", vec![file("w.7z", 1), file("n.txt", 1)]);
+    let shell = Arc::new(FakeShell::default());
+    shell.arke_types.lock().push("7z".to_owned());
+    let (ws, vcx) = setup_workspace(cx, Arc::clone(&fs), r"C:\a");
+    let first = ws.update(vcx, |ws, _| ws.active_view().clone());
+    wait_until(vcx, &first, "a", loaded(r"C:\a"));
+    let cx = &mut vcx.cx;
+    settings(cx, |s| s.single_window = false);
+    let services = Services {
+        fs: Arc::clone(&fs) as Arc<dyn arke_core::fs::Fs>,
+        shell: Arc::clone(&shell) as Arc<dyn crate::shell::Shell>,
+        remotes: crate::remote_shell::test_remotes(),
+    };
+    let open = |cx: &mut TestAppContext, path: &str| {
+        let asked = request(Some(path), false);
+        cx.update(|cx| crate::open_request::handle_open(cx, &services, asked, Instant::now()))
+    };
+
+    let before = window_ids(cx);
+    let window = opened_window(cx, &before, |cx| open(cx, r"C:\dl\w.7z"));
+    let view = loaded_view(cx, window, r"C:\dl");
+    until(cx, "the file selected, with a note", |cx| {
+        cx.update(|cx| {
+            let v = view.read(cx);
+            selected_names(v) == ["w.7z"] && v.error.is_some()
+        })
+    });
+    assert!(shell.opened.lock().is_empty(), "not handed back to Windows");
+    let note = cx.update(|cx| view.read(cx).error.clone().unwrap_or_default());
+    assert!(note.contains(&*t!("error.opens_with_arke")), "{note}");
+
+    let before = window_ids(cx);
+    let _ = opened_window(cx, &before, |cx| open(cx, r"C:\dl\n.txt"));
+    until(cx, "n.txt opened", |_| !shell.opened.lock().is_empty());
+    assert_eq!(*shell.opened.lock(), [p(r"C:\dl\n.txt")]);
+}
+
+/// #913's hard stop: the same folder asked for again and again within a few seconds (Arke and the
+/// shell handing it to each other) opens a window the first few times, then nothing more. Each
+/// request is still answered as handled, or the `arke.exe` that sent it would open a window
+/// itself. Another folder opens as usual.
+#[gpui::test]
+fn a_request_that_keeps_coming_back_stops_opening_windows(cx: &mut TestAppContext) {
+    use arke_core::takeover::REPEAT_LIMIT;
+    let fs = fake_fs();
+    let (ws, vcx) = setup_workspace(cx, Arc::clone(&fs), r"C:\a");
+    let first = ws.update(vcx, |ws, _| ws.active_view().clone());
+    wait_until(vcx, &first, "a", loaded(r"C:\a"));
+    let cx = &mut vcx.cx;
+    settings(cx, |s| s.single_window = false);
+    let services = services(&fs);
+    let open = |cx: &mut gpui::App, path: &str| {
+        let asked = request(Some(path), false);
+        crate::open_request::handle_open(cx, &services, asked, Instant::now())
+    };
+
+    // All at once, as a loop sends them: well within the few seconds.
+    let answers: Vec<bool> =
+        cx.update(|cx| (0..REPEAT_LIMIT + 3).map(|_| open(cx, r"C:\b")).collect());
+    assert!(answers.iter().all(|handled| *handled), "{answers:?}");
+    cx.run_until_parked();
+    assert_eq!(
+        workspaces(cx).len(),
+        1 + REPEAT_LIMIT,
+        "no window past the limit"
+    );
+
+    assert!(cx.update(|cx| open(cx, r"C:\c")));
+    cx.run_until_parked();
+    assert_eq!(
+        workspaces(cx).len(),
+        2 + REPEAT_LIMIT,
+        "another folder opens"
+    );
+}
+
+/// The same for "Open folders in Arke": a File Explorer window on a folder that keeps coming back
+/// is left to File Explorer past the limit (answered `false`: it shows its window again).
+#[gpui::test]
+fn a_taken_over_folder_that_keeps_coming_back_stays_in_file_explorer(cx: &mut TestAppContext) {
+    use arke_core::takeover::REPEAT_LIMIT;
+    let fs = fake_fs();
+    let (ws, vcx) = setup_workspace(cx, Arc::clone(&fs), r"C:\a");
+    let first = ws.update(vcx, |ws, _| ws.active_view().clone());
+    wait_until(vcx, &first, "a", loaded(r"C:\a"));
+    let cx = &mut vcx.cx;
+    settings(cx, |s| s.single_window = false);
+    let services = services(&fs);
+
+    let replies: Vec<flume::Receiver<bool>> = cx.update(|cx| {
+        (0..=REPEAT_LIMIT)
+            .map(|_| {
+                let (reply, answer) = flume::bounded(1);
+                let request = crate::platform::takeover::OpenRequest {
+                    target: arke_core::takeover::Target::Folder(p(r"C:\b")),
+                    select: Vec::new(),
+                    explorer_thread: 0,
+                    early: false,
+                    unchecked: false,
+                    reply,
+                };
+                crate::open_request::answer_taken_over(cx, &services, request);
+                answer
+            })
+            .collect()
+    });
+    let got: Vec<bool> = replies.iter().map(|reply| answer(cx, reply)).collect();
+    let mut want = vec![true; REPEAT_LIMIT];
+    want.push(false);
+    assert_eq!(got, want);
+    cx.run_until_parked();
+    assert_eq!(workspaces(cx).len(), 1 + REPEAT_LIMIT);
 }

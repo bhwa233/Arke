@@ -643,11 +643,14 @@ fn handle(request: Request, window: HWND) {
             done,
         } => {
             let current = CURRENT.with(|c| c.borrow_mut().take());
-            let result = match current {
-                Some(s) if s.id == session => invoke_in(&s, id, client_point, owner),
+            let result = match &current {
+                Some(s) if s.id == session => invoke_in(s, id, client_point, owner),
                 _ => Err(PlatformError::MenuExpired),
             };
             let _ = done.send(result);
+            // Let go of after the answer: an extension that crashes as it is released doesn't
+            // make a command that ran look failed (#949).
+            drop(current);
         }
         Request::FillSubmenu {
             session,
@@ -1676,6 +1679,47 @@ mod tests {
             .unwrap_or_default();
         eprintln!("Windows' own: {names:?}");
         assert_eq!(send_to(&after), Some((0, true)));
+    }
+
+    /// Prints this machine's Windows menu for a folder's empty space, a folder and a file, with
+    /// each row's verb, a submenu's own included. Runs nothing. By hand:
+    /// `cargo nextest run --workspace --run-ignored only --no-capture prints_the_menu_with_verbs`.
+    #[test]
+    #[ignore = "loads this machine's shell extensions; run by hand"]
+    #[expect(clippy::print_stdout, reason = "a report printed for a run by hand")]
+    fn prints_the_menu_with_verbs() {
+        fn print(entries: &[ShellMenuEntry], depth: usize) {
+            for e in entries {
+                let pad = "  ".repeat(depth);
+                match e {
+                    ShellMenuEntry::Item { label, verb, .. } => println!("{pad}{label} {verb:?}"),
+                    ShellMenuEntry::Submenu {
+                        label,
+                        children,
+                        lazy,
+                        ..
+                    } => {
+                        println!("{pad}{label} › lazy {lazy:?}");
+                        print(children, depth + 1);
+                    }
+                    ShellMenuEntry::Separator => println!("{pad}---"),
+                }
+            }
+        }
+        let tmp_dir = crate::windows::long_tempdir("arke-verbs-");
+        let dir = tmp_dir.path().to_path_buf();
+        let file = dir.join("verbs.txt");
+        std::fs::write(&file, "x").unwrap();
+        for (name, path, background) in [
+            ("empty space", &dir, true),
+            ("folder", &dir, false),
+            ("file", &file, false),
+        ] {
+            println!("== {name}");
+            let menu = query(std::slice::from_ref(path), background, false).unwrap();
+            print(&menu.entries, 0);
+            release(menu.session);
+        }
     }
 
     /// A folder background's command registered only for backgrounds (`Directory\Background\shell`,

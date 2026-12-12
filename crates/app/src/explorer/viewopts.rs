@@ -2,8 +2,9 @@
 //! where the switcher is hidden, from a button showing the current view). Like the Files app's
 //! layout flyout, it gathers everything about how the folder is shown:
 //!
-//! - the layout (Details, Icons, Columns);
-//! - Icons: the icon size slider, any size from small to 256 px (`explorer/icons.rs`);
+//! - the layout (Details, Icons, Columns, Photos);
+//! - Icons: the icon size slider, any size from small to 256 px (`explorer/icons.rs`); Photos:
+//!   the same slider sizes the pictures (`explorer/photos.rs`);
 //!   Details: row density (not in split panes, whose rows are tighter unless compact);
 //! - switches for grouping, the Details tree, hidden items and file name extensions. They are the
 //!   same settings as in Settings, so every tab follows.
@@ -21,7 +22,7 @@ use gpui::{
 use rust_i18n::t;
 
 use super::toolbar::{Choice, Mark, ToolbarStop as _, ViewSwitch};
-use super::{Explorer, IconSize, ViewColumns, ViewDetails, ViewMode};
+use super::{Explorer, IconSize, ViewColumns, ViewDetails, ViewMode, ViewPhotos};
 use crate::a11y::A11yExt as _;
 use crate::assets::Icon;
 use crate::settings::{Density, Settings};
@@ -75,6 +76,7 @@ impl Explorer {
             ViewMode::Details => 0,
             ViewMode::Icons => 1,
             ViewMode::Columns => 2,
+            ViewMode::Photos => 3,
         };
         self.flyout_by_key(self.view_options.open, at, "view-options", window, cx);
     }
@@ -83,18 +85,25 @@ impl Explorer {
     /// (Details, not in split panes, whose rows are tighter unless compact), then the switches.
     pub(super) fn view_choices(&self) -> Vec<Choice> {
         let mode = self.view_mode;
-        let mut choices: Vec<Choice> = [ViewMode::Details, ViewMode::Icons, ViewMode::Columns]
-            .into_iter()
-            .map(Choice::Layout)
-            .collect();
+        let mut choices: Vec<Choice> = [
+            ViewMode::Details,
+            ViewMode::Icons,
+            ViewMode::Columns,
+            ViewMode::Photos,
+        ]
+        .into_iter()
+        .map(Choice::Layout)
+        .collect();
         match mode {
-            ViewMode::Icons => choices.push(Choice::IconSize),
+            // The photo wall's picture size is the icon size's slider (#289).
+            ViewMode::Icons | ViewMode::Photos => choices.push(Choice::IconSize),
             ViewMode::Details if !self.pane.split => {
                 choices.extend(DENSITIES.map(Choice::Density));
             }
             ViewMode::Details | ViewMode::Columns => {}
         }
-        if mode != ViewMode::Columns {
+        // The photo wall has its timeline instead of groups.
+        if !matches!(mode, ViewMode::Columns | ViewMode::Photos) {
             choices.push(Choice::Switch(ViewSwitch::GroupRows));
         }
         if mode == ViewMode::Details {
@@ -289,6 +298,13 @@ impl Explorer {
                 t!("settings.view_columns"),
                 mark(Choice::Layout(ViewMode::Columns)),
                 cx.listener(|this, _: &ClickEvent, w, cx| this.view_columns(&ViewColumns, w, cx)),
+            ))
+            .child(layout_tile(
+                "vo-photos",
+                (ViewMode::Photos, mode),
+                t!("view.photos"),
+                mark(Choice::Layout(ViewMode::Photos)),
+                cx.listener(|this, _: &ClickEvent, w, cx| this.view_photos(&ViewPhotos, w, cx)),
             ));
         let size_block = if choices.contains(&Choice::IconSize) {
             Some(self.icon_size_block(mark(Choice::IconSize), cx))
@@ -335,11 +351,29 @@ impl Explorer {
         let this = cx.entity().downgrade();
         let on_slide: crate::slider::OnSlide = Rc::new(move |fraction, _, cx: &mut App| {
             let size = IconSize::from_fraction(fraction);
-            let _ = this.update(cx, |this, cx| this.pick_icon_size(size, cx));
+            let _ = this.update(cx, |this, cx| {
+                if this.view_mode == ViewMode::Photos {
+                    this.pick_photo_size(size, cx);
+                } else {
+                    this.pick_icon_size(size, cx);
+                }
+            });
         });
+        // The photo wall's slider sizes its pictures; the label says so.
+        let photos = self.view_mode == ViewMode::Photos;
+        let (title, value) = if photos {
+            (t!("view.photo_size"), self.icons.size.photo_label())
+        } else {
+            (t!("view.icon_size"), self.icons.size.label())
+        };
+        let glyph_icon = if photos {
+            Icon::ViewPhotos
+        } else {
+            Icon::ViewGrid
+        };
         let glyph = |size: Pixels| {
             svg()
-                .path(Icon::ViewGrid.path())
+                .path(glyph_icon.path())
                 .size(size)
                 .flex_none()
                 .text_color(theme::text_subtle())
@@ -353,21 +387,19 @@ impl Explorer {
                     .flex()
                     .items_center()
                     .px(theme::s_8())
-                    .child(div().flex_1().child(t!("view.icon_size").into_owned()))
+                    .child(div().flex_1().child(title.to_string()))
                     .child(
                         div()
                             .text_size(theme::fs_12())
                             .text_color(theme::text_muted())
-                            .child(self.icons.size.label().into_owned()),
+                            .child(value.to_string()),
                     ),
             )
             .child(
                 div()
                     .id("vo-icon-size")
-                    .a11y(gpui::Role::Slider, t!("view.icon_size"))
-                    .when(crate::a11y::active(), |d| {
-                        d.aria_value(self.icons.size.label().into_owned())
-                    })
+                    .a11y(gpui::Role::Slider, title.to_string())
+                    .when(crate::a11y::active(), |d| d.aria_value(value.to_string()))
                     .when(
                         claim,
                         gpui::StatefulInteractiveElement::aria_active_descendant,
@@ -405,6 +437,7 @@ const fn view_icon(mode: ViewMode) -> Icon {
         ViewMode::Details => Icon::ViewList,
         ViewMode::Icons => Icon::ViewGrid,
         ViewMode::Columns => Icon::ViewColumns,
+        ViewMode::Photos => Icon::ViewPhotos,
     }
 }
 

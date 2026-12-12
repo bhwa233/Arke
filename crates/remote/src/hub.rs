@@ -284,8 +284,32 @@ impl Remotes {
         self.portable.devices()
     }
 
-    /// Lists a folder.
+    /// The small picture a phone has of one of its photos or videos (#1009), without downloading
+    /// the file; `None` when it has none, and for servers.
+    pub fn thumbnail(&self, url: &RemoteUrl) -> RemoteResult<Option<Vec<u8>>> {
+        if url.scheme.is_mtp() {
+            self.portable.thumbnail(&url.host, &url.path)
+        } else {
+            Ok(None)
+        }
+    }
+
+    /// Lists a folder: the items whose names are [`plain_name`]s, the others skipped (and
+    /// logged).
     pub fn list(&self, url: &RemoteUrl) -> RemoteResult<Vec<Entry>> {
+        let mut entries = self.list_as_given(url)?;
+        entries.retain(|entry| {
+            let plain = plain_name(&entry.name);
+            if !plain {
+                log::warn!("{}: skipped an item listed as {:?}", url.host, &*entry.name);
+            }
+            plain
+        });
+        Ok(entries)
+    }
+
+    /// The folder's items as the server or device gives them.
+    fn list_as_given(&self, url: &RemoteUrl) -> RemoteResult<Vec<Entry>> {
         if url.scheme.is_mtp() {
             let objects = self.portable.list(&url.host, &url.path)?;
             return Ok(objects.iter().map(crate::mtp::Object::entry).collect());
@@ -403,7 +427,13 @@ impl Remotes {
         // A link is removed itself, never followed into.
         if entry.kind == EntryKind::Dir {
             for child in self.list(url)? {
-                self.delete_sftp(&url.join(&child.name), &child, sink)?;
+                let Some(inside) = child_url(url, &child.name) else {
+                    return Err(RemoteError::Server(format!(
+                        "unexpected item name {:?}",
+                        &*child.name
+                    )));
+                };
+                self.delete_sftp(&inside, &child, sink)?;
             }
             return self.with_sftp(url, |c| {
                 let path = path.clone();
@@ -416,19 +446,40 @@ impl Remotes {
         })
     }
 
-    /// Downloads one file to `dest` (created or replaced). On failure or cancel the partial
-    /// file is removed.
+    /// Downloads one file to `dest`. On failure or cancel the partial file is removed. A file
+    /// already there is replaced only once the new one is complete: it is written beside it
+    /// first.
     pub fn download_file(
         &self,
         url: &RemoteUrl,
         dest: &Path,
         sink: &dyn TransferSink,
     ) -> RemoteResult<()> {
-        let mut out = std::fs::File::create(dest)?;
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let new = |path: &Path| {
+            std::fs::File::options()
+                .write(true)
+                .create_new(true)
+                .open(path)
+        };
+        let (mut out, part) = match new(dest) {
+            Ok(out) => (out, None),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && !dest.is_dir() => {
+                let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                let part = dest.with_file_name(format!("arke-new-{}-{n}.tmp", std::process::id()));
+                (new(&part)?, Some(part))
+            }
+            Err(e) => return Err(e.into()),
+        };
         let result = self.download_to(url, &mut out, sink);
         drop(out);
+        let written = part.as_deref().unwrap_or(dest);
+        let result = result.and_then(|()| match &part {
+            Some(part) => Ok(std::fs::rename(part, dest)?),
+            None => Ok(()),
+        });
         if result.is_err() {
-            let _ = std::fs::remove_file(dest);
+            let _ = std::fs::remove_file(written);
         }
         result
     }
@@ -589,6 +640,23 @@ fn mark_used(path: &Path) {
     }
 }
 
+/// Whether `name`, as a server or device listed it, names one item in its folder: not empty, not
+/// `.` or `..`, with no `/`, `\` or NUL that would make it a path.
+#[must_use]
+pub fn plain_name(name: &str) -> bool {
+    !name.is_empty() && name != "." && name != ".." && !name.contains(['/', '\\', '\0'])
+}
+
+/// The item `name` directly inside the folder `parent`; `None` when it would be anywhere else.
+fn child_url(parent: &RemoteUrl, name: &str) -> Option<RemoteUrl> {
+    let child = parent.join(name);
+    let inside = plain_name(name)
+        && child
+            .parent()
+            .is_some_and(|p| p.path == parent.path && child.path != parent.path);
+    inside.then_some(child)
+}
+
 /// File times match (servers and FAT keep whole seconds).
 fn same_time(a: Option<SystemTime>, b: Option<SystemTime>) -> bool {
     match (a, b) {
@@ -617,6 +685,23 @@ mod tests {
         ) -> RemoteResult<u16> {
             Err(RemoteError::Server("no http".into()))
         }
+    }
+
+    /// What a folder holds is one level down from it, whatever names a server sends: one that
+    /// would be a path, or no name at all, is no item of the folder.
+    #[test]
+    fn a_folders_items_are_inside_it() {
+        let dir = RemoteUrl::from_path(Path::new("sftp://u@h/home/u/docs")).unwrap();
+        let child = |name: &str| child_url(&dir, name).map(|u| u.path);
+        assert_eq!(child("a.txt").as_deref(), Some("/home/u/docs/a.txt"));
+        assert_eq!(child("..").as_deref(), None);
+        assert_eq!(child(".").as_deref(), None);
+        assert_eq!(child("").as_deref(), None);
+        assert_eq!(child("../../etc").as_deref(), None);
+        assert_eq!(child("sub/x").as_deref(), None);
+        assert_eq!(child(r"sub\x").as_deref(), None);
+        let root = RemoteUrl::from_path(Path::new("sftp://u@h/")).unwrap();
+        assert_eq!(child_url(&root, "a").map(|u| u.path).as_deref(), Some("/a"));
     }
 
     #[test]

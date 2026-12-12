@@ -21,6 +21,21 @@ fn settle(cx: &mut VisualTestContext) {
     }
 }
 
+/// The title row has Windows' shield only while Arke runs as administrator on its own (#955).
+#[gpui::test]
+fn the_title_row_marks_an_administrators_arke(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    fs.insert_dir(r"C:\o", vec![file("a.txt", 1)]);
+    let (_ws, cx) = setup_workspace(cx, fs, r"C:\o");
+    settle(cx);
+    assert!(cx.debug_bounds("admin-mark").is_none());
+    cx.update(|_, cx| cx.set_global(crate::explorer::AdminAlone));
+    settle(cx);
+    let mark = cx.debug_bounds("admin-mark").expect("the shield");
+    let row = cx.debug_bounds("title-row").expect("the title row");
+    assert!(mark.left() > row.center().x && mark.right() <= row.right());
+}
+
 /// Whether a screen reader reads the pane row's button `id` as focused: the one the keyboard is
 /// on. The two "⋯" buttons have one name, so the element tells them apart.
 fn keyboard_on(cx: &mut VisualTestContext, id: &str) -> bool {
@@ -453,21 +468,34 @@ fn conditions_collapse_to_a_count_in_a_narrow_box(cx: &mut TestAppContext) {
 }
 
 /// Split view: only the active pane has the accent edge, as a thin outline over the paper (never
-/// a shadow, which tints the translucent paper through).
+/// a shadow, which tints the translucent paper through), and a faint tint of its paper under
+/// the rows, on the same pane (D779).
 #[gpui::test]
-fn the_active_pane_has_a_thin_outline_not_a_tint(cx: &mut TestAppContext) {
+fn the_active_pane_has_a_thin_outline_and_a_faint_tint(cx: &mut TestAppContext) {
     let (ws, left, cx) = open_deep(cx, 1600.);
     assert!(cx.debug_bounds("active-pane-outline").is_none(), "unsplit");
+    assert!(cx.debug_bounds("active-pane-tint").is_none(), "unsplit");
     split(&ws, &left, cx);
     let outline = bounds(cx, "active-pane-outline");
     assert!(outline.size.width < px(1600.) / 2.);
     assert!(outline.top() >= bounds(cx, "title-row").bottom());
+    assert_eq!(
+        bounds(cx, "active-pane-tint"),
+        outline,
+        "the tint covers the active pane's paper, the one with the edge"
+    );
+    let tint = crate::theme::active_paper_tint();
+    assert!(
+        tint.a > 0. && tint.a < crate::theme::signal_tint().a,
+        "faint: fainter than the layout editor's tint"
+    );
     // Unsplit again: the one pane left is no longer marked.
     let right = ws.update(cx, |ws, _| ws.pane_views()[1].clone());
     right.update(cx, |_, cx| cx.emit(ExplorerEvent::ToggleSplit));
     cx.run_until_parked();
     settle(cx);
     assert!(cx.debug_bounds("active-pane-outline").is_none());
+    assert!(cx.debug_bounds("active-pane-tint").is_none());
 }
 
 /// #646: the path bar is a field at rest in each pane of a split tab, with the search box's

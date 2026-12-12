@@ -659,6 +659,110 @@ impl DriveHandoff {
     }
 }
 
+/// How many times the same request may come within [`REPEAT_WINDOW`] before Arke stops acting on
+/// it (#913): something Arke hands to the shell that the shell hands straight back to Arke would
+/// otherwise go round for ever, a window each time.
+pub const REPEAT_LIMIT: usize = 4;
+
+/// See [`REPEAT_LIMIT`].
+pub const REPEAT_WINDOW: Duration = Duration::from_secs(5);
+
+/// What [`Repeats::note`] says about a request.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Repeat {
+    /// Act on it.
+    Go,
+    /// It came more than [`REPEAT_LIMIT`] times within [`REPEAT_WINDOW`]: leave it alone.
+    Stop {
+        /// The first refusal since it started coming back: the one to log.
+        first: bool,
+    },
+}
+
+/// The requests of the last [`REPEAT_WINDOW`] for each target, to stop a loop between Arke and the
+/// shell ([`REPEAT_LIMIT`]). Times are milliseconds of a clock the caller picks (Unix time when
+/// several processes share the record, [`Self::to_text`]); one that goes back drops what came
+/// "later". Targets compare without case and without trailing separators.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Repeats {
+    /// Each request: its target's key and when it came, oldest first.
+    seen: Vec<(String, u64)>,
+    /// Targets refused since they started coming back (logged once).
+    stopped: Vec<String>,
+}
+
+impl Repeats {
+    /// Notes a request for `target` at `now_ms` and says whether to act on it. A target that was
+    /// stopped goes again once it has not come for [`REPEAT_WINDOW`].
+    pub fn note(&mut self, target: &str, now_ms: u64) -> Repeat {
+        let window = u64::try_from(REPEAT_WINDOW.as_millis()).unwrap_or(u64::MAX);
+        let key = repeat_key(target);
+        self.seen
+            .retain(|(_, at)| *at <= now_ms && now_ms - *at < window);
+        let seen = &self.seen;
+        self.stopped
+            .retain(|key| seen.iter().any(|(k, _)| k == key));
+        let before = self.seen.iter().filter(|(k, _)| *k == key).count();
+        self.seen.push((key.clone(), now_ms));
+        if before < REPEAT_LIMIT {
+            return Repeat::Go;
+        }
+        let first = !self.stopped.contains(&key);
+        if first {
+            self.stopped.push(key);
+        }
+        Repeat::Stop { first }
+    }
+
+    /// The record as text, for processes that each live too briefly to keep it (the folder
+    /// handler's `arke.exe`): one line per request, `<ms>\t<target>`, and `!\t<target>` for each
+    /// target stopped.
+    pub fn to_text(&self) -> String {
+        let seen = self.seen.iter().map(|(key, at)| format!("{at}\t{key}\n"));
+        let stopped = self.stopped.iter().map(|key| format!("!\t{key}\n"));
+        seen.chain(stopped).collect()
+    }
+
+    /// Reads [`Self::to_text`]'s text; lines it doesn't understand (a write another process cut
+    /// short) are skipped.
+    pub fn from_text(text: &str) -> Self {
+        let mut repeats = Self::default();
+        for line in text.lines() {
+            let Some((head, key)) = line.split_once('\t') else {
+                continue;
+            };
+            if key.is_empty() {
+                continue;
+            }
+            if head == "!" {
+                repeats.stopped.push(key.to_owned());
+            } else if let Ok(at) = head.parse::<u64>() {
+                repeats.seen.push((key.to_owned(), at));
+            }
+        }
+        repeats
+    }
+}
+
+/// How [`Repeats`] names a target: trimmed, without trailing separators, in lowercase, on one
+/// line.
+fn repeat_key(target: &str) -> String {
+    target
+        .trim()
+        .trim_end_matches(['\\', '/'])
+        .to_lowercase()
+        .replace(['\t', '\r', '\n'], " ")
+}
+
+/// The text [`Repeats`] counts a [`Target`] by.
+pub fn target_key(target: &Target) -> String {
+    match target {
+        Target::Folder(path) => path.to_string_lossy().into_owned(),
+        Target::Home => HOME.to_owned(),
+        Target::RecycleBin => RECYCLE_BIN.to_owned(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1411,6 +1515,84 @@ mod tests {
         assert!(!bypass.holds(Path::new(r"C:\t\a.txt"), t0));
         assert!(!bypass.holds(Path::new(r"C:\t"), t0 + BYPASS_TTL));
         assert!(bypass.take(Path::new(r"C:\t"), t0));
+    }
+
+    /// #913: the same target coming back more than [`REPEAT_LIMIT`] times within
+    /// [`REPEAT_WINDOW`] is stopped, logged once, and goes again once it has been quiet that long.
+    /// Other targets are counted on their own; case and trailing separators don't matter.
+    #[test]
+    fn a_target_that_keeps_coming_back_is_stopped() {
+        let mut repeats = Repeats::default();
+        let window = u64::try_from(REPEAT_WINDOW.as_millis()).unwrap_or(u64::MAX);
+        let mut t = 1_000_000;
+        for _ in 0..REPEAT_LIMIT {
+            assert_eq!(repeats.note(r"C:\dl\w.7z", t), Repeat::Go);
+            t += 130;
+        }
+        assert_eq!(
+            repeats.note(r"c:\DL\W.7z", t),
+            Repeat::Stop { first: true },
+            "the loop the email showed, a request every 130 ms"
+        );
+        t += 130;
+        assert_eq!(
+            repeats.note(r"C:\dl\w.7z\", t),
+            Repeat::Stop { first: false },
+            "logged once"
+        );
+        assert_eq!(repeats.note(r"C:\dl\other.7z", t), Repeat::Go);
+        // Still coming: still stopped.
+        for _ in 0..20 {
+            t += 130;
+            assert_eq!(
+                repeats.note(r"C:\dl\w.7z", t),
+                Repeat::Stop { first: false }
+            );
+        }
+        // Quiet for the whole window: asked once more, it goes.
+        t += window;
+        assert_eq!(repeats.note(r"C:\dl\w.7z", t), Repeat::Go);
+        // Requests spread out wider than the window never stop.
+        let mut spread = Repeats::default();
+        for n in 0..10 {
+            assert_eq!(spread.note("shell:::{X}", n * (window / 2 + 1)), Repeat::Go);
+        }
+    }
+
+    /// The folder handler's `arke.exe` lives too briefly to keep the count: it goes through a
+    /// file, which reads back what it wrote and skips what a cut-short write left.
+    #[test]
+    fn repeats_survive_as_text() {
+        let mut repeats = Repeats::default();
+        for n in 0..=REPEAT_LIMIT as u64 {
+            repeats.note("shell:::{20D04FE0}\\\\?\\usb#phone", 10 + n);
+        }
+        let text = repeats.to_text();
+        let mut read = Repeats::from_text(&text);
+        assert_eq!(read, repeats);
+        assert_eq!(
+            read.note("shell:::{20D04FE0}\\\\?\\usb#phone", 20),
+            Repeat::Stop { first: false },
+            "stopped, and already logged by an earlier process"
+        );
+        let garbage = Repeats::from_text("12\tc:\\a\nnot a line\n\t\n!\t\n34\n13\tc:\\a\n");
+        assert_eq!(
+            garbage,
+            Repeats {
+                seen: vec![(r"c:\a".to_owned(), 12), (r"c:\a".to_owned(), 13)],
+                stopped: Vec::new(),
+            }
+        );
+        // A clock that went back drops what came "later" rather than counting it.
+        let mut back = Repeats::from_text("500\tx\n500\tx\n500\tx\n500\tx\n");
+        assert_eq!(back.note("x", 100), Repeat::Go);
+    }
+
+    #[test]
+    fn targets_have_keys() {
+        assert_eq!(target_key(&folder(r"C:\dl")), r"C:\dl");
+        assert_eq!(target_key(&Target::Home), HOME);
+        assert_eq!(target_key(&Target::RecycleBin), RECYCLE_BIN);
     }
 
     #[test]

@@ -164,7 +164,7 @@ fn space_opens_quick_look_with_text_preview(cx: &mut TestAppContext) {
     wait_until_app(cx, &view, "Markdown preview", |v, cx| {
         matches!(
             v.preview.read(cx).shown().map(|p| &p.body),
-            Some(PreviewBody::Markdown(doc)) if matches!(
+            Some(PreviewBody::Markdown(doc, _)) if matches!(
                 doc.blocks.first(),
                 Some(arke_core::markdown::Block::Heading { level: 1, text }) if text.text == "Title"
             )
@@ -178,6 +178,62 @@ fn space_opens_quick_look_with_text_preview(cx: &mut TestAppContext) {
     // During type-to-select, space is part of the name.
     cx.simulate_keystrokes("a space");
     assert!(!view.update(cx, |v, _| v.quick_look.open));
+}
+
+/// The Markdown preview draws the pictures given by a path inside the file's own folder, and no
+/// other (#554): not `..`, not an absolute or network path, not a web address, not a file that
+/// isn't there. Those keep showing their description.
+#[gpui::test]
+fn markdown_preview_draws_pictures_from_its_own_folder_only(cx: &mut TestAppContext) {
+    let png = |width: u32, height: u32| {
+        let mut bytes = Vec::new();
+        image::RgbaImage::from_pixel(width, height, image::Rgba([10, 120, 200, 255]))
+            .write_to(
+                &mut std::io::Cursor::new(&mut bytes),
+                image::ImageFormat::Png,
+            )
+            .unwrap();
+        bytes
+    };
+    let markdown = "# Pictures\n\n![logo](img/a.png)\n\n![up](../up.png)\n\n\
+        ![abs](C:\\abs.png)\n\n![net](//srv/share/n.png)\n\n![web](https://example.com/w.png)\n\n\
+        ![gone](gone.png)\n\n<img src=\"b.png\" alt=\"html picture\">\n";
+    let fs = FakeFs::new();
+    fs.insert_dir(r"C:\q\docs", vec![file("a.md", 300)]);
+    fs.set_content(Path::new(r"C:\q\docs\a.md"), markdown.as_bytes().to_vec());
+    fs.set_content(Path::new(r"C:\q\docs\img\a.png"), png(8, 6));
+    fs.set_content(Path::new(r"C:\q\docs\b.png"), png(4, 4));
+    fs.set_content(Path::new(r"C:\q\up.png"), png(4, 4));
+    fs.set_content(Path::new(r"C:\abs.png"), png(4, 4));
+    let (view, cx) = setup(cx, fs, Arc::new(FakeShell::default()), r"C:\q\docs");
+    wait_until(cx, &view, "load", loaded(r"C:\q\docs"));
+    view.update(cx, |v, cx| {
+        v.display.preview_pane = true;
+        cx.notify();
+    });
+    cx.simulate_keystrokes("down");
+    let pictures = |v: &Explorer, cx: &App| match v.preview.read(cx).shown().map(|p| &p.body) {
+        Some(PreviewBody::Markdown(_, images)) => {
+            let mut keys: Vec<_> = images.keys().cloned().collect();
+            keys.sort();
+            keys
+        }
+        _ => Vec::new(),
+    };
+    wait_until_app(cx, &view, "pictures decoded", |v, cx| {
+        !pictures(v, cx).is_empty()
+    });
+    assert_eq!(
+        view.update(cx, |v, cx| pictures(v, cx)),
+        ["b.png", "img/a.png"]
+    );
+    // Drawn with the pictures in place (and again in Quick Look).
+    cx.update(|window, _| window.refresh());
+    cx.run_until_parked();
+    cx.simulate_keystrokes("space");
+    cx.update(|window, _| window.refresh());
+    cx.run_until_parked();
+    assert!(view.update(cx, |v, _| v.quick_look.open));
 }
 
 /// Quick Look owns the wheel while open (the list underneath doesn't scroll), and once it's

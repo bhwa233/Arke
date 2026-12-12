@@ -405,3 +405,81 @@ fn a_folder_keeps_its_details_beside_its_contents(cx: &mut TestAppContext) {
     )));
     assert_eq!(bounds(cx, "pane-info-value-0"), loading, "details stay put");
 }
+
+/// Waits until the Info list's row `label` says `want`.
+fn wait_info(cx: &mut VisualTestContext, label: &str, want: &str) {
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        cx.run_until_parked();
+        if info_value(cx, label).as_deref() == Some(want) {
+            return;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "timed out waiting for {label} = {want}: {:?}",
+            info_rows(cx)
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+/// A previewed folder's details list its size, everything inside it: "Calculating…" while it is
+/// worked out in the background for that one folder, then the total, whatever the "Calculate
+/// folder sizes" setting says. Moving on to another item stops it, and its result never reaches
+/// the item that is shown by then.
+#[gpui::test]
+fn a_previewed_folder_lists_its_total_size(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    fs.insert_dir(
+        r"C:\p",
+        vec![
+            Entry::new("docs", EntryKind::Dir, 0, None, 0x10),
+            Entry::new("z.txt", EntryKind::File, 7, None, 0),
+        ],
+    );
+    fs.insert_dir(
+        r"C:\p\docs",
+        vec![
+            Entry::new("a.txt", EntryKind::File, 5, None, 0),
+            Entry::new("sub", EntryKind::Dir, 0, None, 0x10),
+        ],
+    );
+    fs.insert_dir(
+        r"C:\p\docs\sub",
+        vec![Entry::new("b.bin", EntryKind::File, 1000, None, 0)],
+    );
+    // Hung before the window opens: the list's own walk (on by default until it is turned off
+    // below) would otherwise have measured "docs" at once and left its size in the cache, which
+    // the pane's walk then takes without reading anything.
+    fs.hang(r"C:\p\docs\sub");
+    let (view, cx) = setup(cx, Arc::clone(&fs), Arc::new(FakeShell::default()), r"C:\p");
+    wait_until(cx, &view, "load", loaded(r"C:\p"));
+    cx.simulate_resize(gpui::size(px(1200.), px(900.)));
+    // The list's own sizes are off: this is the pane's walk alone.
+    cx.update(|_, cx| {
+        crate::settings::SettingsStore::global(cx)
+            .update(cx, |s, cx| s.update(|st| st.folder_sizes = false, cx));
+    });
+    view.update(cx, |v, cx| {
+        v.display.preview_pane = true;
+        cx.notify();
+    });
+    let size = t!("col.size").to_string();
+    // The walk waits inside the subfolder.
+    cx.simulate_keystrokes("down");
+    wait_until_app(cx, &view, "previewed", previewed);
+    wait_info(cx, &size, &t!("props.calculating"));
+    // Another item is selected: its own size shows, and the walk for the folder is dropped.
+    cx.simulate_keystrokes("down");
+    wait_info(cx, &size, &arke_core::format::format_size(7));
+    fs.release(Path::new(r"C:\p\docs\sub"));
+    cx.run_until_parked();
+    assert_eq!(
+        info_value(cx, &size).as_deref(),
+        Some(arke_core::format::format_size(7).as_str()),
+        "the folder's late result doesn't land on the file"
+    );
+    // Back on the folder: the total is there (the walk kept the folders it found).
+    cx.simulate_keystrokes("up");
+    wait_info(cx, &size, &arke_core::format::format_size(1005));
+}

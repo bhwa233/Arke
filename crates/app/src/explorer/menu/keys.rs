@@ -22,15 +22,17 @@ const SPAWN_SLACK: i32 = 2;
 impl Explorer {
     /// Up and Down: the next row that can be picked, round the ends.
     ///
-    /// The icon row (#795) is entered only going down past the last row, wherever it is drawn,
-    /// and Down from it goes on to the first row; Up from the first row still comes round to the
-    /// last row, "More options", and Up from the icon row goes back there. So the keys that
-    /// reached a row before it could be reached still reach the same row, and moving the icon
-    /// row to the top (#671) won't change them.
+    /// The icon row (#795) is entered past the end of the rows it is drawn at (#671): at the
+    /// bottom, Down from the last row enters it, and Up from the first row comes round to the
+    /// last row, "More options"; at the top, it is mirrored: Up from the first row enters it, and
+    /// Down from the last row comes round to the first. Either way Down from the icon row goes
+    /// to the first row and Up from it to the last, so from it the keys reach the rows they
+    /// reached before it could be reached.
     fn move_highlight(&mut self, forward: bool, cx: &mut Context<Self>) {
         let Some(menu) = self.context_menu.open.as_mut() else {
             return;
         };
+        let on_top = menu.icon_row_on_top(menu.open.len());
         let entries = menu.level(menu.open.len());
         let rows: Vec<usize> = entries
             .iter()
@@ -51,11 +53,15 @@ impl Explorer {
             // From the icon row: Down to the first row, Up to the last.
             (true, _, true) => rows.first().map(|&ix| (ix, None)),
             (true, _, false) => rows.last().map(|&ix| (ix, None)),
-            // Down from the last row: the icon row, if there is one.
-            (false, Some(p), true) if p + 1 == rows.len() => icons
+            // Down from the last row with the icon row below: into it, if there is one.
+            (false, Some(p), true) if !on_top && p + 1 == rows.len() => icons
                 .map(|(ix, ax)| (ix, Some(ax)))
                 .or_else(|| rows.first().map(|&ix| (ix, None))),
-            (false, Some(p), true) => Some((rows[p + 1], None)),
+            // Up from the first row with the icon row above: into it, if there is one.
+            (false, Some(0), false) if on_top => icons
+                .map(|(ix, ax)| (ix, Some(ax)))
+                .or_else(|| rows.last().map(|&ix| (ix, None))),
+            (false, Some(p), true) => Some((rows[(p + 1) % rows.len()], None)),
             (false, Some(p), false) => Some((rows[(p + rows.len() - 1) % rows.len()], None)),
             (false, None, true) => rows.first().map(|&ix| (ix, None)),
             (false, None, false) => rows.last().map(|&ix| (ix, None)),
@@ -297,22 +303,23 @@ impl Explorer {
 
     /// Menu closed without a choice: release the background Windows menus too (fire and forget).
     pub(super) fn release_shell_menu(&mut self) {
-        self.release_shell_menus_but(None);
+        for session in self.take_shell_menus_but(None) {
+            self.services.shell.release_shell_menu(session);
+        }
     }
 
-    /// Releases the menu's Windows menus (whole and single extensions) except session `keep`,
-    /// which is about to run a command.
-    pub(super) fn release_shell_menus_but(&mut self, keep: Option<u64>) {
+    /// Takes the menu's Windows menus (whole and single extensions) out of it, to be released,
+    /// except session `keep`, which is about to run a command.
+    pub(super) fn take_shell_menus_but(&mut self, keep: Option<u64>) -> Vec<u64> {
         let Some(menu) = self.context_menu.open.as_mut() else {
-            return;
+            return Vec::new();
         };
         let mut sessions: Vec<u64> = menu.parts.drain(..).map(|(s, _)| s).collect();
         if menu.shell_session.is_some_and(|s| Some(s) != keep) {
             sessions.extend(menu.shell_session.take());
         }
-        for session in sessions.into_iter().filter(|s| Some(*s) != keep) {
-            self.services.shell.release_shell_menu(session);
-        }
+        sessions.retain(|s| Some(*s) != keep);
+        sessions
     }
 
     /// The pointer is at `screen` (physical pixels) over a row. `true` once it has moved from the

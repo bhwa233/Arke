@@ -90,6 +90,16 @@
 //! - Virtual files, shell drops and files held in the temp folder aren't anywhere to recycle from,
 //!   and a program that doesn't let its files be moved doesn't let them be recycled.
 //!
+//! # Items dragged out of the Recycle Bin
+//!
+//! - They go into a folder on this computer (a drive or a share): a move out of the bin, which
+//!   restores them there ([`Source::Recycled`], #739). Keys and the button change nothing: the bin
+//!   has no copy, no shortcuts and no menu, as in File Explorer. A server or a phone takes no
+//!   restore.
+//! - Dragged out of the window they go on in Windows, offered as a move only
+//!   ([`Op::HandOut`]).
+//! - They aren't added to the favorites or the shelf, aren't recycled again, and open no program.
+//!
 //! # Favorites
 //!
 //! - A folder target in the favorites (a tile or a pinned row) takes a drop into the folder, like
@@ -194,6 +204,10 @@ pub(crate) enum Source {
     /// A drag from another program that lists files but names none (#553): the drop goes to the
     /// folder's own drop target in the shell.
     Shell,
+    /// Items dragged out of the Recycle Bin page. They can only be moved out of the bin (restored
+    /// where they are let go), as in File Explorer: there is no copy and no shortcut, and the
+    /// keys and the button change nothing.
+    Recycled,
     /// A favorite dragged from the sidebar. Never a file drag.
     Favorite,
     /// A tab, `folder` when it shows a folder (not Home, Settings or the Recycle Bin).
@@ -560,7 +574,7 @@ pub(crate) enum Label {
 }
 
 impl Label {
-    /// The key in `locales/app.yml`.
+    /// The key in `locales/menus.yml`.
     pub(crate) const fn key(self) -> &'static str {
         match self {
             Self::Move => "dnd.menu_move",
@@ -657,15 +671,45 @@ pub(crate) fn decide(input: &DropInput<'_>) -> DropDecision {
     match input.source {
         Source::Favorite => favorite(input.target),
         Source::Tab { folder } => tab(input, folder),
-        Source::Files | Source::Shelf | Source::External | Source::Virtual | Source::Shell => {
-            files(input)
-        }
+        Source::Files
+        | Source::Shelf
+        | Source::External
+        | Source::Virtual
+        | Source::Shell
+        | Source::Recycled => files(input),
+    }
+}
+
+/// Items of the Recycle Bin let go on a folder: moved out of the bin, restoring them there. The
+/// keys and the button don't matter (there is no copy or shortcut to choose, and no menu); a
+/// server or a phone can't take them.
+fn restore_into(input: &DropInput<'_>, role: Role) -> DropDecision {
+    let spring = folder_spring(role);
+    let takes = input
+        .dest
+        .is_some_and(|d| d.useful && d.kind.in_shell() && input.allowed.moves);
+    if !takes {
+        return refused(Some(Label::NoTarget), spring);
+    }
+    DropDecision {
+        op: Op::Transfer(Transfer::Move),
+        accepts: true,
+        ole_effect: Some(DropEffect::Move),
+        highlight: if role == Role::ListBackground {
+            Highlight::Off
+        } else {
+            Highlight::Into
+        },
+        label: Some(Label::Move),
+        keys_matter: false,
+        spring,
     }
 }
 
 /// A drag that carries files (or stands for some).
 fn files(input: &DropInput<'_>) -> DropDecision {
     match input.target {
+        Target::Folder(role) if input.source == Source::Recycled => restore_into(input, role),
         Target::Folder(Role::Favorite) | Target::RecycleBin
             if input.zone != Zone::Middle && can_pin(input) =>
         {
@@ -781,7 +825,7 @@ fn plain_transfer(input: &DropInput<'_>, dest: Dest<'_>) -> Transfer {
     let copies = match input.source {
         Source::Shelf | Source::Virtual | Source::Shell => true,
         Source::External => input.payload.in_temp,
-        Source::Files | Source::Favorite | Source::Tab { .. } => false,
+        Source::Files | Source::Recycled | Source::Favorite | Source::Tab { .. } => false,
     };
     let same_volume = input.payload.volume.is_some() && input.payload.volume == dest.volume;
     if copies || input.drag_default == DragDefault::Copy || !same_volume {
@@ -832,7 +876,11 @@ const fn spring(action: SpringAction) -> Spring {
 fn open_with(input: &DropInput<'_>) -> DropDecision {
     let on_disk = match input.source {
         Source::Files | Source::Shelf | Source::External => true,
-        Source::Virtual | Source::Shell | Source::Favorite | Source::Tab { .. } => false,
+        Source::Virtual
+        | Source::Shell
+        | Source::Recycled
+        | Source::Favorite
+        | Source::Tab { .. } => false,
     };
     let runs = input
         .dest
@@ -860,7 +908,11 @@ fn recycle(input: &DropInput<'_>) -> DropDecision {
     let on_disk = match input.source {
         Source::Files | Source::Shelf => true,
         Source::External => !input.payload.in_temp,
-        Source::Virtual | Source::Shell | Source::Favorite | Source::Tab { .. } => false,
+        Source::Virtual
+        | Source::Shell
+        | Source::Recycled
+        | Source::Favorite
+        | Source::Tab { .. } => false,
     };
     if !on_disk || !input.allowed.moves {
         return refused(Some(Label::NoTarget), None);
@@ -943,6 +995,12 @@ fn hand_out(input: &DropInput<'_>) -> DropDecision {
             copy: true,
             moves: input.keys.shift,
             links: true,
+        },
+        // Out of the bin there is a move only, as File Explorer's bin offers.
+        Source::Recycled => Allowed {
+            copy: false,
+            moves: true,
+            links: false,
         },
         Source::External
         | Source::Virtual
@@ -1238,7 +1296,7 @@ mod tests {
     /// One row per rule: what a drag does over a place, keys, button and volumes included.
     #[expect(clippy::too_many_lines, reason = "one row per rule of the policy")]
     fn table() -> Vec<(&'static str, DropInput<'static>, Expect)> {
-        use Source::{External, Favorite, Files, Shelf, Shell, Tab, Virtual};
+        use Source::{External, Favorite, Files, Recycled, Shelf, Shell, Tab, Virtual};
         let folder = Target::Folder;
         let all = Allowed::ALL;
         vec![
@@ -2034,6 +2092,90 @@ mod tests {
                 drag(External, Target::Outside),
                 refuses(None),
             ),
+            // Items dragged out of the Recycle Bin: moved out of it, whatever the keys.
+            (
+                "bin items into a folder: moved out of the bin, which restores them",
+                drag(Recycled, ROW).on(None),
+                takes(MOVE, INTO, MOVE_TO),
+            ),
+            (
+                "bin items into a folder on another drive: still a move",
+                drag(Recycled, ROW).to(DestKind::Local, "d:"),
+                takes(MOVE, INTO, MOVE_TO),
+            ),
+            (
+                "bin items: Ctrl doesn't copy them",
+                drag(Recycled, ROW).ctrl(),
+                takes(MOVE, INTO, MOVE_TO),
+            ),
+            (
+                "bin items: Alt and the right button ask nothing",
+                drag(Recycled, ROW).alt().button(Button::Right),
+                takes(MOVE, INTO, MOVE_TO),
+            ),
+            (
+                "bin items into a share",
+                drag(Recycled, ROW).to(DestKind::Unc, r"\\nas\share"),
+                takes(MOVE, INTO, MOVE_TO),
+            ),
+            (
+                "bin items can't go to a server",
+                drag(Recycled, ROW).to(DestKind::Remote, "sftp://u@h"),
+                refuses(Some(NO_TARGET)),
+            ),
+            (
+                "bin items can't go to a phone",
+                drag(Recycled, ROW).to(DestKind::Phone, "mtp://phone"),
+                refuses(Some(NO_TARGET)),
+            ),
+            (
+                "bin items on a tree row that expands",
+                drag(Recycled, TREE),
+                takes(MOVE, INTO, MOVE_TO).springs(SpringAction::Expand),
+            ),
+            (
+                "bin items on the list's background: moved, nothing highlighted",
+                drag(Recycled, folder(Role::ListBackground)),
+                takes(MOVE, OFF, MOVE_TO),
+            ),
+            (
+                "bin items on the Recycle Bin",
+                drag(Recycled, Target::RecycleBin),
+                refuses(Some(NO_TARGET)),
+            ),
+            (
+                "bin items on the shelf",
+                drag(Recycled, Target::Shelf),
+                refuses(Some(NO_TARGET)),
+            ),
+            (
+                "bin items on a program",
+                drag(Recycled, PROGRAM),
+                refuses(Some(NO_TARGET)),
+            ),
+            (
+                "bin items on the favorites' gap add nothing",
+                drag(Recycled, Target::FavoritesGap).folders(Folders::All),
+                refuses(Some(NO_TARGET)),
+            ),
+            (
+                "bin items at a favorite's edge add nothing, and drop in as on any folder",
+                drag(Recycled, FAV)
+                    .folders(Folders::All)
+                    .zone(Zone::EdgeBefore),
+                takes(MOVE, INTO, MOVE_TO).springs(SpringAction::Open),
+            ),
+            (
+                "bin items go on in Windows as a move only",
+                drag(Recycled, Target::Outside),
+                quiet(Op::HandOut {
+                    offers: Allowed {
+                        copy: false,
+                        moves: true,
+                        links: false,
+                    },
+                }),
+            ),
         ]
     }
 
@@ -2264,7 +2406,9 @@ mod tests {
             Label::OpenWith,
             Label::NoTarget,
         ];
-        for locale in ["en", "zh-TW", "zh-CN", "de", "es", "pt-BR", "ja"] {
+        for locale in [
+            "en", "zh-TW", "zh-CN", "de", "es", "pt-BR", "ja", "ru", "fr", "ko",
+        ] {
             for label in labels {
                 let key = label.key();
                 let text = rust_i18n::t!(key, locale = locale, dest = "@@").into_owned();

@@ -36,6 +36,7 @@ use crate::assets::Icon;
 use crate::explorer::drop_policy::Role;
 use crate::explorer::scope::Scope;
 use crate::explorer::{DropPlace, TakesDrops as _, kind_icon, spawn_thread};
+use crate::key_reorder::KeyMove;
 use crate::page_filter::{FilterPage, FilterTarget, SearchBox, SearchBoxEvent};
 use crate::press_guard::is_double_click;
 use crate::settings::{SettingsStore, SidebarSection};
@@ -302,6 +303,19 @@ fn usage_bar(used: f32) -> gpui::Div {
         )
 }
 
+/// The space of a place that has a card among the drives (`Some(None)`: no space known), or `None`
+/// when it has none: mapped drives are shown with the network, unless that is hidden.
+#[expect(
+    clippy::option_option,
+    reason = "whether the place has a card, then whether its space is known"
+)]
+fn drive_card_space(place: &Place, network_hidden: bool) -> Option<Option<(u64, u64)>> {
+    match place.kind {
+        PlaceKind::Drive { remote, space } if !remote || network_hidden => Some(space),
+        _ => None,
+    }
+}
+
 /// What a card is known by while it is the picked one.
 fn card_key(id: (&str, usize)) -> String {
     format!("{}-{}", id.0, id.1)
@@ -484,6 +498,9 @@ pub(crate) struct HomePage {
     /// The favorites' order when a card drag started: the drag reorders them live, and Esc puts
     /// them back. Dropped when the drag ends.
     cards_origin: Option<Vec<PathBuf>>,
+    /// Where the favorite card under the ring was just moved with the keyboard, as screen
+    /// readers are told it ("2 of 6", #836), until the ring moves.
+    said: Option<String>,
 }
 
 impl EventEmitter<HomeEvent> for HomePage {}
@@ -638,6 +655,7 @@ impl HomePage {
             _redraw: crate::redraw::follow(crate::redraw::Stores::SETTINGS, cx),
             drop_tab: None,
             cards_origin: None,
+            said: None,
         };
         this.reload(cx);
         this
@@ -711,6 +729,36 @@ impl HomePage {
                     this.recent = Some(recent);
                     cx.notify();
                 });
+            }
+        })
+        .detach();
+    }
+
+    /// "Remove from recent files" (#696): the row goes at once, and its shortcut in the Recent
+    /// folder in the background; the list is read again after, to bring in the next file.
+    pub(crate) fn remove_recent(&mut self, path: &Path, cx: &mut Context<Self>) {
+        if let Some(recent) = &mut self.recent {
+            recent.retain(|r| r.path != path);
+        }
+        if self.selected_recent.as_deref() == Some(path) {
+            self.selected_recent = None;
+        }
+        cx.notify();
+        let shell = Arc::clone(&self.shell);
+        let path = path.to_path_buf();
+        let (tx, rx) = flume::bounded::<()>(1);
+        spawn_thread("home-recent-remove", move || {
+            if let Err(err) = shell.remove_recent_file(&path) {
+                log::info!(
+                    "cannot remove {} from the recent files: {err}",
+                    path.display()
+                );
+            }
+            let _ = tx.send(());
+        });
+        cx.spawn(async move |this, cx| {
+            if rx.recv_async().await.is_ok() {
+                let _ = this.update(cx, Self::reload);
             }
         })
         .detach();
@@ -1456,6 +1504,63 @@ impl HomePage {
             return;
         };
         self.pick(&spot);
+        self.said = None;
+        self.reveal.set(true);
+        cx.notify();
+    }
+
+    /// Shift+Alt with the arrows, Home or End on a favorite card: it moves among the favorites,
+    /// saved as a drag saves it (the sidebar's order), with the ring staying on it, and screen
+    /// readers are told its new place (#836). Other cards don't move.
+    fn move_card(&mut self, to: KeyMove, cx: &mut Context<Self>) {
+        let Some(ix) = self.acting_ix() else {
+            return;
+        };
+        let Some((spot, path)) = self.spots.borrow().get(ix).and_then(|s| match &s.menu {
+            Some((MenuOf::Favorite, path)) => Some((s.spot.clone(), path.clone())),
+            _ => None,
+        }) else {
+            return;
+        };
+        let count = self.favorites.len();
+        let Some(at) = self.favorites.iter().position(|(p, ..)| *p == path) else {
+            return;
+        };
+        let place = match to {
+            // A row up or down: where Up or Down takes the keyboard, when that is a favorite too.
+            KeyMove::Above | KeyMove::Below => {
+                let step = if to == KeyMove::Above {
+                    Step::Up
+                } else {
+                    Step::Down
+                };
+                let shapes: Vec<(Section, Option<Bounds<Pixels>>)> = self
+                    .spots
+                    .borrow()
+                    .iter()
+                    .map(|s| (s.section, s.at.get()))
+                    .collect();
+                let onto = step_to(&shapes, ix, step).and_then(|to| {
+                    match &self.spots.borrow().get(to)?.menu {
+                        Some((MenuOf::Favorite, onto)) => Some(onto.clone()),
+                        _ => None,
+                    }
+                });
+                onto.and_then(|onto| self.favorites.iter().position(|(p, ..)| *p == onto))
+            }
+            _ => crate::key_reorder::target(at, count, to),
+        };
+        let Some(place) = place else {
+            return;
+        };
+        // The cards in between slide over, as in a drag.
+        self.cards.moving();
+        let moving = self.favorites.remove(at);
+        self.favorites.insert(place, moving);
+        cx.emit(HomeEvent::MoveFavorite { path, to: place });
+        // The ring stays on the card moved, also when it was on the first card unpicked.
+        self.pick(&spot);
+        self.said = Some(crate::key_reorder::position_text(place, count));
         self.reveal.set(true);
         cx.notify();
     }
@@ -1506,6 +1611,28 @@ impl HomePage {
         self.reveal.set(true);
         cx.notify();
         true
+    }
+
+    /// Puts the keyboard on the card of the drive `root` (`C:\`), after Up left that drive's
+    /// root (#878): its card is the picked one, scrolled into view, and the page reports it as
+    /// the focused item to screen readers. Nothing happens when the drive has no card.
+    pub(crate) fn pick_drive(&mut self, root: &Path, cx: &mut Context<Self>) {
+        let network_hidden = SettingsStore::global(cx)
+            .read(cx)
+            .settings
+            .is_hidden(SidebarSection::Network);
+        let Some(ix) = self
+            .places
+            .iter()
+            .filter(|p| drive_card_space(p, network_hidden).is_some())
+            .position(|p| arke_core::path::same(&p.path, root))
+        else {
+            return;
+        };
+        self.selected_card = Some(card_key(("home-drive", ix)));
+        self.selected_recent = None;
+        self.reveal.set(true);
+        cx.notify();
     }
 
     /// Tab (`forward`) or Shift+Tab into the page from the rest of the window: the first card of
@@ -1648,10 +1775,7 @@ impl Render for HomePage {
         let places = Arc::clone(&self.places);
         let mut drives: Vec<AnyElement> = places
             .iter()
-            .filter_map(|p| match p.kind {
-                PlaceKind::Drive { remote, space } if !remote || network_hidden => Some((p, space)),
-                _ => None,
-            })
+            .filter_map(|p| drive_card_space(p, network_hidden).map(|space| (p, space)))
             .enumerate()
             .map(|(ix, (p, space))| {
                 let id = ("home-drive", ix);
@@ -1720,7 +1844,7 @@ impl Render for HomePage {
             })
             .collect();
         for share in self.shares.iter().filter(|_| !network_hidden) {
-            if !net.iter().any(|(_, p)| p == share) {
+            if !net.iter().any(|(_, p)| arke_core::path::same(p, share)) {
                 let label = crate::place_names::shown_name(&self.names, share)
                     .unwrap_or_else(|| share.display().to_string());
                 net.push((label, share.clone()));
@@ -1780,6 +1904,26 @@ impl Render for HomePage {
             .on_action(cx.listener(Self::home_open))
             .on_action(cx.listener(Self::home_menu))
             .on_action(cx.listener(Self::home_rename))
+            // Shift+Alt with the arrows moves a favorite card (#836); where it went is told.
+            .on_action(cx.listener(|this, action: &crate::key_reorder::MoveEarlier, _, cx| {
+                this.move_card(action.into(), cx);
+            }))
+            .on_action(cx.listener(|this, action: &crate::key_reorder::MoveLater, _, cx| {
+                this.move_card(action.into(), cx);
+            }))
+            .on_action(cx.listener(|this, action: &crate::key_reorder::MoveAbove, _, cx| {
+                this.move_card(action.into(), cx);
+            }))
+            .on_action(cx.listener(|this, action: &crate::key_reorder::MoveBelow, _, cx| {
+                this.move_card(action.into(), cx);
+            }))
+            .on_action(cx.listener(|this, action: &crate::key_reorder::MoveFirst, _, cx| {
+                this.move_card(action.into(), cx);
+            }))
+            .on_action(cx.listener(|this, action: &crate::key_reorder::MoveLast, _, cx| {
+                this.move_card(action.into(), cx);
+            }))
+            .a11y_announce(|| self.said.clone())
             .size_full()
             .overflow_y_scroll()
             .track_scroll(&self.scroll)

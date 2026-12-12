@@ -2,7 +2,7 @@
 //! The page itself is in `home.rs`; this handles open/close, the top bar, and yielding on navigation.
 
 use gpui::{
-    AnyElement, App, ClickEvent, Context, Entity, Subscription, Window, div, prelude::*, px, svg,
+    AnyElement, App, ClickEvent, Context, Entity, Subscription, Window, div, prelude::*, px,
 };
 use rust_i18n::t;
 use std::collections::HashMap;
@@ -33,17 +33,23 @@ fn sidebar_favorites(places: &[crate::shell::Place], cx: &mut App) -> Vec<Favori
 /// The Home row at the top of the sidebar.
 impl super::sidebar::Sidebar {
     /// Sidebar Home button. Shows as selected while open; clicking again closes it. `None` while
-    /// Home is hidden (#323): a right click on it offers that.
-    pub(super) fn render_home_button(&self, cx: &App) -> Option<gpui::Stateful<gpui::Div>> {
+    /// Home is hidden (#323): a right click on it offers that. `in_list`: drawn among the places,
+    /// where the sections were arranged to put it (R-10), rather than above them.
+    pub(super) fn render_home_button(
+        &self,
+        in_list: bool,
+        cx: &App,
+    ) -> Option<gpui::Stateful<gpui::Div>> {
         use crate::settings::SidebarSection;
         if super::sidebar::section_hidden(SidebarSection::Home, cx) {
             return None;
         }
         let open = self.props.home_open;
         // Lined up with the first row beside it, under the title row both share (#574): the tab
-        // strip with tabs on top, the pane's row of buttons with tabs in the sidebar. Centered
-        // on that row, so its text sits on the same line as the tabs' or the path bar's.
-        let beside = if Workspace::horizontal_tabs(cx) {
+        // strip with tabs on top in their own row, the pane's row of buttons with tabs in the
+        // sidebar or in the title bar. Centered on that row, so its text sits on the same line
+        // as the tabs' or the path bar's.
+        let beside = if Workspace::strip_own_row(cx) {
             theme::h_bar()
         } else {
             theme::h_ctx()
@@ -53,14 +59,23 @@ impl super::sidebar::Sidebar {
             .id("open-home")
             .debug_selector(|| "open-home".to_owned())
             .a11y(gpui::Role::Link, t!("home.title"))
+            // Where the layout editor finds Home's section (`layout/marks.rs`).
+            .map(|d| {
+                use crate::layout::marks::{Mark, mark};
+                mark(d, Mark::Item(crate::layout::Item::Home))
+            })
             .relative()
             .flex_none()
             .h(theme::h_row_side())
-            .mt(lead)
-            // The places and tabs' left edge, so its icon and text line up with theirs (#686).
-            .ml(theme::s_12())
-            .mr(theme::s_8())
-            .mb(theme::s_4())
+            // Among the places it is one of their rows, inside their padding.
+            .when(!in_list, |d| {
+                d.mt(lead)
+                    // The places and tabs' left edge, so its icon and text line up with theirs
+                    // (#686).
+                    .ml(theme::s_12())
+                    .mr(theme::s_8())
+                    .mb(theme::s_4())
+            })
             .pl(theme::s_8())
             .flex()
             .items_center()
@@ -195,6 +210,21 @@ impl Workspace {
     /// Switches to the tab that already has it open, otherwise opens it in a new or the current tab.
     pub(super) fn open_home(&mut self, new_tab: bool, window: &mut Window, cx: &mut Context<Self>) {
         self.open_home_as(new_tab, new_tab, window, cx);
+    }
+
+    /// Up from the root of `drive` (#878): Home opens in this tab, as the path bar's Home item
+    /// opens it, with the keyboard on the card of the drive that was left, so a screen reader
+    /// says where it landed.
+    pub(super) fn open_home_from_drive(
+        &mut self,
+        drive: &std::path::Path,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_home(false, window, cx);
+        if let Some(page) = self.home_here() {
+            page.view.update(cx, |home, cx| home.pick_drive(drive, cx));
+        }
     }
 
     /// Ctrl+T (and the New tab buttons) set to Home: always a new tab with Home, even when Home
@@ -530,6 +560,18 @@ impl Workspace {
             .collect()
     }
 
+    /// "Remove from recent files" (#696): the row goes at once, the shortcut after it.
+    pub(in crate::workspace) fn remove_recent_on_home(
+        &self,
+        path: &std::path::Path,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(page) = self.home_here() {
+            page.view
+                .update(cx, |home, cx| home.remove_recent(path, cx));
+        }
+    }
+
     /// Reloads on window activation; recent files may have changed.
     pub(super) fn home_refresh(&self, cx: &mut App) {
         for page in &self.pages.homes {
@@ -561,39 +603,40 @@ impl Workspace {
         // keyboard back to the page when done.
         let focus = self.home_focus(cx)?;
         let view = self.active_view().clone();
-        let path_row = view.update(cx, |e, cx| e.render_home_path_row(focus, window, cx));
-        let top_bar = div()
-            .h(theme::h_bar())
-            .flex_none()
-            .flex()
-            .items_center()
-            .gap(theme::s_2())
-            .pl(theme::s_8())
-            .pr(theme::s_8())
-            .child(self.title_workspaces_control(cx))
-            .child(
-                div()
-                    .flex()
-                    .flex_none()
-                    .items_center()
-                    .gap(theme::s_8())
-                    .px(theme::s_8())
-                    .child(
-                        svg()
-                            .path(Icon::KfHome.path())
-                            .size(theme::icon())
-                            .text_color(theme::text_muted()),
-                    )
-                    .child(
-                        div()
-                            .font_weight(theme::FW_STRONG)
-                            .child(t!("home.title").into_owned()),
-                    ),
-            )
-            .child(super::drag_area("home-drag", cx).flex_1().h_full())
-            .children(search.map(crate::page_filter::title_slot))
-            .child(super::drag_area("home-drag-end", cx).flex_1().h_full())
-            .child(crate::explorer::caption_buttons(window));
+        // Tabs in the title bar: no title row of the page's own (the window's has the tabs); the
+        // search box ends the path row, after the path box, as in File Explorer.
+        let in_title = Self::tabs_in_title(cx);
+        let in_row = search
+            .clone()
+            .filter(|_| in_title)
+            .map(IntoElement::into_any_element);
+        let path_row = view.update(cx, |e, cx| {
+            e.render_home_path_row(focus, in_row, window, cx)
+        });
+        // The pane's notices, which Home covers: one about a drive ejected from its card, a
+        // favorite taken off, or anything else done from here shows on Home too.
+        let toasts = view.update(cx, |e, cx| e.render_toast_stack(cx));
+        let top_bar = (!in_title).then(|| {
+            let middle = Self::page_title_middle(
+                t!("home.title").into_owned(),
+                Icon::KfHome,
+                search.map(IntoElement::into_any_element),
+                ["home-drag", "home-drag-end"],
+                &cx.entity().downgrade(),
+                window,
+                cx,
+            );
+            div()
+                .h(theme::h_bar())
+                .flex_none()
+                .flex()
+                .items_center()
+                .gap(theme::s_2())
+                .pr(theme::s_8())
+                .children(Self::page_lead(cx))
+                .children(middle)
+                .children(Self::page_caption(window, cx))
+        });
         Some(
             div()
                 .id("home-page")
@@ -602,7 +645,7 @@ impl Workspace {
                 .h_full()
                 .flex()
                 .flex_col()
-                .child(top_bar)
+                .children(top_bar)
                 .children(self.tab_strip_under_bar(window, cx))
                 .child(
                     div()
@@ -618,7 +661,8 @@ impl Workspace {
                         .shadow(theme::elev_2())
                         .overflow_hidden()
                         .child(path_row)
-                        .child(div().flex().flex_1().min_h_0().child(page.view.clone())),
+                        .child(div().flex().flex_1().min_h_0().child(page.view.clone()))
+                        .children(toasts),
                 )
                 .into_any_element(),
         )

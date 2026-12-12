@@ -116,6 +116,8 @@ struct Loaded {
     unreadable: usize,
     details: FileDetails,
     target: Option<PathBuf>,
+    /// Where a symbolic link or junction points.
+    link_target: Option<PathBuf>,
     app: Option<String>,
     drive: Option<Drive>,
     cluster: u64,

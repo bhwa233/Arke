@@ -293,6 +293,17 @@ impl Explorer {
                 });
             });
         }
+        // The strip about pinning, for the items in the main menu: it doesn't come back.
+        let tip = (level == 0 && menu.pin_tip).then(|| {
+            if !menu.pin_hint_shown.replace(true) {
+                cx.defer(|cx| {
+                    SettingsStore::global(cx).update(cx, |s, cx| {
+                        s.update(|st| st.pin_hint_seen = true, cx);
+                    });
+                });
+            }
+            Self::pin_tip_strip(menu, cx)
+        });
         let current = level == menu.open.len();
         let open_here = menu.open.get(level).copied();
         let marks = entries.iter().any(MenuEntry::has_mark);
@@ -305,10 +316,21 @@ impl Explorer {
                 Self::render_menu_row(menu, level, ix, entry, highlighted, marks, pinned, cx)
             })
             .collect();
-        let footer = rows.split_off(footer_start(entries));
+        let mut footer = rows.split_off(footer_start(entries));
+        // The icon row on top (#671): above the rows, the separator below it.
+        let on_top = menu.icon_row_on_top(level);
+        if on_top {
+            footer.reverse();
+        }
+        let footer = (!footer.is_empty()).then(|| div().flex_none().children(footer));
+        let (header, footer) = if on_top {
+            (footer, None)
+        } else {
+            (None, footer)
+        };
         let geometry = Rc::clone(&menu.geometry);
-        // A level taller than the screen is capped at `max_h`: its rows scroll, and the buttons
-        // at its bottom stay in view under them. One that fits lays out as a plain stack.
+        // A level taller than the screen is capped at `max_h`: its rows scroll, and the icon
+        // buttons above or below them stay in view. One that fits lays out as a plain stack.
         div()
             .id(("context-menu", level))
             .role(gpui::Role::Menu)
@@ -339,6 +361,8 @@ impl Explorer {
                 .left_0()
                 .size_full(),
             )
+            .children(tip)
+            .children(header)
             // Only rows in here, one child per entry, so `scroll_to_item` takes an entry's index.
             // The measuring canvas stays outside: inside, set off by the padding, it made a level
             // that fits scroll by that much.
@@ -350,11 +374,12 @@ impl Explorer {
                     .track_scroll(&menu.scroll(level))
                     .children(rows),
             )
-            .when(!footer.is_empty(), |d| d.child(div().flex_none().children(footer)))
+            .children(footer)
     }
 
-    /// Bottom row of icon buttons: icon above label, equal widths. Resting on one closes a
-    /// submenu left open by the row above, as resting on any row without a submenu does (#549).
+    /// The row of icon buttons, at the top or the bottom of the level (#671): icon above label,
+    /// equal widths. Resting on one closes a submenu left open by the row beside it, as resting
+    /// on any row without a submenu does (#549).
     fn render_action_row(
         menu: &ContextMenu,
         level: usize,
@@ -435,11 +460,8 @@ impl Explorer {
             .into_any_element()
     }
 
-    /// Row of eight prominent color tag circles + circular `+` button for custom tags.
-    #[expect(
-        clippy::too_many_lines,
-        reason = "renders the 8 color tag swatches plus the custom-tag '+' button as one cohesive strip"
-    )]
+    /// The strip at the top of a menu with the items expanded, the first time: what the pins do,
+    /// and a button to put it away.
     fn render_tag_strip(
         menu: &ContextMenu,
         level: usize,
@@ -562,16 +584,71 @@ impl Explorer {
             .into_any_element()
     }
 
-    /// Pin on Windows menu rows: always visible (accent) when pinned, otherwise only on row hover.
+    fn pin_tip_strip(menu: &ContextMenu, cx: &mut Context<Self>) -> AnyElement {
+        div()
+            .id("menu-pin-tip")
+            .debug_selector(|| "menu-pin-tip".to_owned())
+            .mx(theme::s_4())
+            .mb(theme::s_4())
+            .px(theme::s_8())
+            .py(theme::s_6())
+            .flex()
+            .items_center()
+            .gap(theme::s_8())
+            .rounded(theme::r_8())
+            .bg(theme::signal_wash())
+            .text_size(theme::fs_12())
+            .text_color(theme::text())
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .child(t!("menu.pin_tip").into_owned()),
+            )
+            .child(
+                div()
+                    .id("menu-pin-tip-ok")
+                    .debug_selector(|| "menu-pin-tip-ok".to_owned())
+                    .a11y_button(t!("menu.pin_tip_ok"))
+                    .flex_none()
+                    .px(theme::s_6())
+                    .rounded(theme::r_4())
+                    .cursor_pointer()
+                    .text_color(theme::signal())
+                    .hover(|s| s.bg(theme::wash()))
+                    .child(t!("menu.pin_tip_ok").into_owned())
+                    .on_click(crate::popup::listener_in(
+                        menu.owner,
+                        cx,
+                        |this, _: &ClickEvent, _, cx| {
+                            if let Some(menu) = this.context_menu.open.as_mut() {
+                                menu.pin_tip = false;
+                                menu.pin_flash = false;
+                            }
+                            cx.notify();
+                        },
+                    )),
+            )
+            .into_any_element()
+    }
+
+    /// Pin on Windows menu rows: shown while the row is under the pointer or the keys, and at
+    /// rest only where [`pin_at_rest`] says (accent when pinned). `flash`: shown for a moment,
+    /// once, to say where it is.
     fn pin_button(
         key: usize,
+        level: usize,
+        highlighted: bool,
         pin: String,
         pinned: &[String],
         group: SharedString,
+        flash: Option<u64>,
         cx: &mut Context<Self>,
-    ) -> gpui::Stateful<gpui::Div> {
+    ) -> AnyElement {
         let on = pinned.contains(&pin);
-        div()
+        let flashing = !on && flash.is_some();
+        let hidden = !pin_at_rest(on, level) && !highlighted && !flashing;
+        let button = div()
             .id(("menu-pin", key))
             .a11y_button(if on {
                 t!("menu.unpin_command")
@@ -586,7 +663,13 @@ impl Explorer {
             .justify_center()
             .rounded(theme::r_4())
             .cursor_pointer()
-            .when(!on, |d| d.invisible().group_hover(group.clone(), gpui::Styled::visible))
+            .when(hidden, |d| {
+                d.invisible()
+                    .group_hover(group.clone(), gpui::Styled::visible)
+            })
+            .when(flashing, |d| {
+                d.group_hover(group.clone(), |s| gpui::Styled::opacity(s, 1.))
+            })
             .hover(|s| s.bg(theme::wash_strong()))
             .tooltip(crate::workspace::tooltip(if on {
                 t!("menu.unpin_command")
@@ -605,7 +688,23 @@ impl Explorer {
                     cx.stop_propagation();
                     this.toggle_shell_pin(&pin, cx);
                 }),
-            )
+            );
+        match flash.filter(|_| !on) {
+            // Lit for a moment, then it fades out to what a pin is the rest of the time.
+            Some(serial) => button
+                .with_animation(
+                    ("menu-pin-flash", usize::try_from(serial).unwrap_or(0)),
+                    gpui::Animation::new(crate::motion::FLASH),
+                    |el, t| {
+                        gpui::Styled::opacity(
+                            el.bg(theme::blend(theme::signal_wash(), theme::clear(), t)),
+                            (1. - t).max(0.),
+                        )
+                    },
+                )
+                .into_any_element(),
+            None => button.into_any_element(),
+        }
     }
 
     #[expect(
@@ -669,7 +768,21 @@ impl Explorer {
             .or_else(|| menu.popups.get(level))
             .is_some_and(|p| p.state.opens_left());
         let group: SharedString = format!("menu-row-{key}").into();
-        let pin_button = pin.map(|pin| Self::pin_button(key, pin, pinned, group.clone(), cx));
+        // The first time the items are expanded, the pin of the first row flashes once.
+        let flash = (level == 0 && menu.pin_flash && menu.flash_row(pinned) == Some(ix))
+            .then_some(menu.serial);
+        let pin_button = pin.map(|pin| {
+            Self::pin_button(
+                key,
+                level,
+                highlighted,
+                pin,
+                pinned,
+                group.clone(),
+                flash,
+                cx,
+            )
+        });
         div()
             .id(("menu-item", key))
             .a11y_menu_item(label.clone(), enabled, checked, highlighted)
@@ -770,7 +883,8 @@ impl Explorer {
 }
 
 /// Where the part of a level that stays in view while its rows scroll begins: the row of icon
-/// buttons at its end and the separator above it. `entries.len()` when it has none.
+/// buttons at the end of its entries and the separator before it, drawn below the rows or, turned
+/// round, above them (`ContextMenu::icon_row_on_top`). `entries.len()` when it has none.
 pub(super) const fn footer_start(entries: &[MenuEntry]) -> usize {
     match entries {
         [
@@ -840,13 +954,16 @@ fn menu_a11y_label(menu: &ContextMenu) -> SharedString {
 ///
 /// Each row tells its key (Alt+Enter) and its access key (R) the way a Windows menu item does,
 /// as UI Automation's `AcceleratorKey` and `AccessKey`, and the screen reader decides whether to
-/// read them (#795).
+/// read them (#795). They come in the order they are drawn in: the icon buttons first when their
+/// row is at the top (#671).
 fn menu_a11y_items(menu: &ContextMenu) -> Vec<AnyElement> {
+    let level = menu.open.len();
     let mut items = Vec::new();
-    for (ix, entry) in menu.level(menu.open.len()).iter().enumerate() {
+    let mut buttons = Vec::new();
+    for (ix, entry) in menu.level(level).iter().enumerate() {
         if let MenuEntry::Actions(actions) = entry {
             for (ax, item) in actions.iter().enumerate() {
-                items.push(
+                buttons.push(
                     div()
                         .id(("menu-a11y-action", ax))
                         .a11y_menu_item(
@@ -884,7 +1001,13 @@ fn menu_a11y_items(menu: &ContextMenu) -> Vec<AnyElement> {
             );
         }
     }
-    items
+    if menu.icon_row_on_top(level) {
+        buttons.append(&mut items);
+        buttons
+    } else {
+        items.append(&mut buttons);
+        items
+    }
 }
 
 /// An access key as UI Automation's `AccessKey` gives it for a menu item: the letter, as the menu
@@ -975,4 +1098,29 @@ fn submenu_chevron(left: bool) -> impl IntoElement {
                 std::f32::consts::PI,
             )))
         })
+}
+
+/// Whether a row's pin is drawn while the row is neither under the pointer nor under the keys:
+/// only a pinned command's, in "More options" and the submenus below it, where the lit pin says
+/// which commands are pinned. In the main menu, where pinned commands sit as rows of their own,
+/// a pin shows only on the row the pointer or the keys are on: lit on every pinned row, they
+/// made a column of pins down the menu (#822).
+const fn pin_at_rest(on: bool, level: usize) -> bool {
+    on && level > 0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::pin_at_rest;
+
+    #[test]
+    fn pins_of_the_main_menu_show_only_on_the_row_in_use() {
+        // The main menu: pinned or not, a pin waits for the pointer or the keys (#822).
+        assert!(!pin_at_rest(true, 0));
+        assert!(!pin_at_rest(false, 0));
+        // "More options": a pinned command keeps its lit pin, the others show theirs on hover.
+        assert!(pin_at_rest(true, 1));
+        assert!(pin_at_rest(true, 2));
+        assert!(!pin_at_rest(false, 1));
+    }
 }

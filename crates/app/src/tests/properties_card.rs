@@ -498,6 +498,18 @@ fn the_picture_at_the_top(cx: &mut TestAppContext) {
     let lines = texts(cx);
     assert!(lines.iter().any(|t| t.contains("8 × 6")), "{lines:?}");
     assert!(cx.debug_bounds("props-hero").is_some());
+    // The General card has the size in pixels as a row of its own.
+    assert_eq!(info(cx, "Dimensions").as_deref(), Some("8 × 6"));
+}
+
+/// Only a picture gets a Dimensions row.
+#[gpui::test]
+fn a_text_file_has_no_dimensions_row(cx: &mut TestAppContext) {
+    let fs = file_fs();
+    let shell = Arc::new(FakeShell::default());
+    let (view, cx) = props(cx, &fs, &shell, &[(r"C:\p\a.txt", false)]);
+    ready(cx, &view);
+    assert_eq!(info(cx, "Dimensions"), None);
 }
 
 #[gpui::test]
