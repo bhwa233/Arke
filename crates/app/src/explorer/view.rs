@@ -414,7 +414,7 @@ impl Explorer {
 
     /// Space right of the paper: the window margin when unsplit, and in a split tab's rightmost
     /// pane the shared preview too (the pane's box runs on under it).
-    fn paper_margin_right(&self) -> Pixels {
+    pub(super) fn paper_margin_right(&self) -> Pixels {
         let edge = if self.pane.split {
             px(0.)
         } else {
@@ -456,7 +456,7 @@ impl Explorer {
 
     /// What [`layout::fit`] needs to know about this pane.
     pub(super) fn fit_input(&self, bar: Pixels, window: Pixels) -> layout::FitInput {
-        let mut input = layout::FitInput {
+        layout::FitInput {
             bar,
             window,
             details: self.view_mode == ViewMode::Details && !self.search.mode,
@@ -466,8 +466,6 @@ impl Explorer {
             // A split tab's preview pane is drawn once for the tab, not by each side.
             wants_preview: self.display.preview_pane && (!self.pane.split || self.columns_active()),
             preview_user: crate::prefs::preview_width(),
-            parent_w: Self::parent_column_width(),
-            current_w: crate::prefs::view_column_width(crate::prefs::ViewColumn::Current),
             location_w: crate::prefs::width(crate::prefs::Col::Location),
             col_w: crate::prefs::Col::ALL.map(|col| {
                 // Search results always show modified and size.
@@ -480,10 +478,7 @@ impl Explorer {
                 };
                 on.then(|| crate::prefs::width(col))
             }),
-        };
-        // The parent column's width is shared by all panes: never more than this one leaves it.
-        input.parent_w = input.parent_w.min(layout::parent_room(&input));
-        input
+        }
     }
 
     /// Preview pane slides in from the right when it is turned on (not when a tab showing it is

@@ -36,6 +36,69 @@ fn columns_expand_on_click_and_replace_the_right_branch(cx: &mut TestAppContext)
     assert!(cx.debug_bounds("ancestor-0").is_none());
 }
 
+#[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
+fn entering_an_empty_folder_keeps_the_clicked_row_in_place(cx: &mut TestAppContext) {
+    let mut rows: Vec<_> = (0..80).map(|i| dir(&format!("a{i:02}"))).collect();
+    rows.push(dir("inner"));
+    let (view, cx) = open_columns(cx, rows);
+    for density in [
+        crate::settings::Density::Compact,
+        crate::settings::Density::Comfortable,
+        crate::settings::Density::Standard,
+    ] {
+        cx.update(|_, cx| {
+            SettingsStore::global(cx).update(cx, |s, cx| s.update(|st| st.density = density, cx))
+        });
+        redraw(cx);
+        let current = cx.debug_bounds("row-0").unwrap();
+        let parent = cx.debug_bounds("parent-row-0").unwrap();
+        assert_eq!(current.size, parent.size);
+        assert_eq!(current.top(), parent.top());
+    }
+    cx.update(|_, cx| {
+        SettingsStore::global(cx).update(cx, |s, cx| s.update(|st| st.show_checkboxes = true, cx))
+    });
+    redraw(cx);
+    view.update(cx, |v, _| {
+        v.set_list_scroll_for_test(v.list_scroll_max_for_test().y)
+    });
+    redraw(cx);
+    let before = cx.debug_bounds("row-80").unwrap();
+    let name = cx.debug_bounds("name:inner").unwrap();
+    let preview = cx.debug_bounds("preview-pane").unwrap();
+    cx.simulate_click(before.center(), Modifiers::none());
+    wait_until(cx, &view, "empty folder", loaded(r"C:\m\one\inner"));
+    redraw(cx);
+    assert_eq!(cx.debug_bounds("parent-row-80").unwrap(), before);
+    assert_eq!(
+        cx.debug_bounds("column-name-1-80").unwrap().left(),
+        name.left()
+    );
+    assert_eq!(cx.debug_bounds("preview-pane").unwrap(), preview);
+    let current = cx.debug_bounds("current-column").unwrap();
+    assert_eq!(
+        current.left(),
+        cx.debug_bounds("parent-column").unwrap().right()
+    );
+    assert_eq!(current.size.width, px(240.));
+
+    cx.simulate_resize(gpui::size(px(940.), px(800.)));
+    redraw(cx);
+    let narrow = view.update(cx, |v, _| v.list_bounds_for_test());
+    let last = cx.debug_bounds("current-column").unwrap();
+    assert_eq!(last.right(), narrow.right());
+    assert_eq!(last.size.width, current.size.width);
+    assert!(cx.debug_bounds("ancestor-0").unwrap().left() < narrow.left());
+    cx.simulate_resize(gpui::size(px(1800.), px(800.)));
+    redraw(cx);
+    assert_eq!(cx.debug_bounds("current-column").unwrap(), current);
+    cx.simulate_keystrokes("left");
+    wait_until(cx, &view, "return", loaded(r"C:\m\one"));
+    redraw(cx);
+    assert_eq!(cx.debug_bounds("row-80").unwrap(), before);
+}
+
 /// `C:\m\one` in the column view, in a window wide enough for the preview. In a workspace, so the
 /// pane sits beside the sidebar as in the app (the widths add up to the window's).
 fn open_columns(
@@ -99,7 +162,11 @@ fn parent_divider(view: &Entity<Explorer>, cx: &mut VisualTestContext) -> Point<
     point(list.left() + parent, list.top() + px(200.))
 }
 
-/// The preview's edge, which is the current column's divider: where the list ends, 3 px in.
+fn current_edge(cx: &mut VisualTestContext) -> Point<Pixels> {
+    let column = cx.debug_bounds("current-column").unwrap();
+    point(column.right() - px(2.), column.top() + px(200.))
+}
+
 fn preview_edge(view: &Entity<Explorer>, cx: &mut VisualTestContext) -> Point<Pixels> {
     let list = view.update(cx, |v, _| v.list_bounds_for_test());
     point(list.right() + px(3.), list.top() + px(200.))
@@ -167,7 +234,7 @@ fn dragging_the_parent_divider_sizes_and_saves_it(cx: &mut TestAppContext) {
     );
     release(cx, point(grab.x + px(100.), grab.y));
     assert_eq!(saved(cx).parent, Some(340));
-    assert_eq!(saved(cx).current, None, "the current column still fills");
+    assert_eq!(saved(cx).current, None, "one shared directory width");
 
     // A row starts just right of the divider and still takes the click.
     let (list, row) = view.update(cx, |v, _| (v.list_bounds_for_test(), v.row_height()));
@@ -191,41 +258,21 @@ fn dragging_the_parent_divider_sizes_and_saves_it(cx: &mut TestAppContext) {
     );
 }
 
-/// In the column view the preview's edge is the current column's divider: dragging it sizes
-/// that column (the preview takes the rest) without touching the preview pane's own width.
 #[gpui::test]
 #[cfg_attr(not(windows), ignore = "written with Windows paths")]
-fn dragging_the_preview_edge_sizes_the_current_column(cx: &mut TestAppContext) {
+fn dragging_the_preview_edge_leaves_directory_widths_alone(cx: &mut TestAppContext) {
     let (view, cx) = open_columns(cx, vec![file("x.txt", 1)]);
-    let width_before = view.update(cx, |v, _| v.list_bounds_for_test()).size.width - px(240.);
+    let before = cx.debug_bounds("current-column").unwrap();
     let grab = preview_edge(&view, cx);
     drag_by(cx, grab, px(-150.));
     release(cx, point(grab.x - px(150.), grab.y));
-    let want = width_before - px(150.);
-    assert_eq!(
-        crate::prefs::view_column_width(ViewColumn::Current),
-        Some(want)
-    );
-    assert_eq!(saved(cx).current, Some(f32::from(want) as u16));
-    let preview_width =
-        cx.update(|_, cx| SettingsStore::global(cx).read(cx).settings.preview_width);
-    assert_eq!(
-        preview_width, None,
-        "the preview pane's own width stays automatic"
-    );
-    // The column comes out exactly that wide; the preview fills the rest.
-    let list = view.update(cx, |v, _| v.list_bounds_for_test());
-    assert_eq!(list.size.width - px(240.), want);
-    let (shown, preview) = view.update(cx, |v, _| v.fit_for_test());
-    assert!(shown);
-    let paper = view.update(cx, |v, _| v.widths_for_test()).0;
-    assert_eq!(px(preview), paper - px(4.) - px(240.) - want);
-
-    // Too narrow: the minimum.
-    let grab = preview_edge(&view, cx);
-    drag_by(cx, grab, px(-900.));
-    release(cx, point(grab.x - px(900.), grab.y));
-    assert_eq!(saved(cx).current, Some(160));
+    assert_eq!(cx.debug_bounds("current-column").unwrap(), before);
+    assert_eq!(preview_edge(&view, cx).x, grab.x - px(150.));
+    assert_eq!(saved(cx).parent, None);
+    assert_eq!(saved(cx).current, None);
+    let edge = preview_edge(&view, cx);
+    double_click(cx, edge);
+    assert_eq!(preview_edge(&view, cx), grab);
 }
 
 /// Which of the current column's first `rows` rows show a tooltip (their whole name) when the
@@ -272,7 +319,7 @@ fn double_clicking_a_divider_fits_the_column(cx: &mut TestAppContext) {
     // folder arrow with its gap, and a little air.
     let at = parent_divider(&view, cx);
     double_click(cx, at);
-    let want = (px(1. + 32. + 16. + 8.) + text_w(LONG) + px(8. + 12. + 4.)).ceil();
+    let want = (px(1. + 32. + 16. + 12.) + text_w(LONG) + px(12. + 12. + 4.)).ceil();
     assert_eq!(
         crate::prefs::view_column_width(ViewColumn::Parent),
         Some(want)
@@ -280,15 +327,15 @@ fn double_clicking_a_divider_fits_the_column(cx: &mut TestAppContext) {
     assert_eq!(saved(cx).parent, Some(f32::from(want) as u16));
 
     // Current: the name is wider than the fit allows, so the column stops at 600 px.
-    let at = preview_edge(&view, cx);
+    let at = current_edge(cx);
     double_click(cx, at);
     assert_eq!(
-        crate::prefs::view_column_width(ViewColumn::Current),
+        crate::prefs::view_column_width(ViewColumn::Parent),
         Some(px(600.))
     );
-    assert_eq!(saved(cx).current, Some(600));
+    assert_eq!(saved(cx).parent, Some(600));
     assert_eq!(
-        view.update(cx, |v, _| v.list_bounds_for_test()).size.width - want,
+        cx.debug_bounds("current-column").unwrap().size.width,
         px(600.)
     );
 }
@@ -298,23 +345,20 @@ fn double_clicking_a_divider_fits_the_column(cx: &mut TestAppContext) {
 #[cfg_attr(not(windows), ignore = "written with Windows paths")]
 fn a_fitted_column_shows_its_names_whole(cx: &mut TestAppContext) {
     let name = "a name of thirty characters ok";
-    let (view, cx) = open_columns(cx, vec![file("a.txt", 1), file(name, 1)]);
+    let (_view, cx) = open_columns(cx, vec![file("a.txt", 1), file(name, 1)]);
     // Narrow the current column so the longer name is cut off.
-    let grab = preview_edge(&view, cx);
-    let width = view.update(cx, |v, _| v.list_bounds_for_test()).size.width - px(240.);
-    let dx = px(160.) - width;
+    let grab = current_edge(cx);
+    let dx = (px(160.) - cx.debug_bounds("current-column").unwrap().size.width) * 2.;
     drag_by(cx, grab, dx);
     release(cx, point(grab.x + dx, grab.y));
-    assert_eq!(saved(cx).current, Some(160));
+    assert_eq!(saved(cx).parent, Some(160));
     assert_eq!(name_tips(cx, 2), [true, false], "the long name sorts first");
-    let at = preview_edge(&view, cx);
+    let at = current_edge(cx);
     double_click(cx, at);
-    // The row's chrome: the list's left inset (#448) plus 112 px of right padding, gutter, row
-    // padding, icon and folder arrow.
-    let want = (crate::theme::list_inset() + px(112.) + text_w(name) + px(4.)).ceil();
+    let want = (px(85.) + text_w(name) + px(4.)).ceil();
     assert!(want > px(160.), "{want:?}");
     assert_eq!(
-        crate::prefs::view_column_width(ViewColumn::Current),
+        crate::prefs::view_column_width(ViewColumn::Parent),
         Some(want)
     );
     assert_eq!(name_tips(cx, 2), [false, false]);
@@ -324,12 +368,12 @@ fn a_fitted_column_shows_its_names_whole(cx: &mut TestAppContext) {
 #[gpui::test]
 #[cfg_attr(not(windows), ignore = "written with Windows paths")]
 fn fitting_short_names_keeps_the_minimum(cx: &mut TestAppContext) {
-    let (view, cx) = open_columns(cx, vec![file("a", 1), file("b", 1)]);
-    let at = preview_edge(&view, cx);
+    let (_view, cx) = open_columns(cx, vec![file("a", 1), file("b", 1)]);
+    let at = current_edge(cx);
     double_click(cx, at);
-    assert_eq!(saved(cx).current, Some(160));
+    assert_eq!(saved(cx).parent, Some(160));
     assert_eq!(
-        view.update(cx, |v, _| v.list_bounds_for_test()).size.width - px(240.),
+        cx.debug_bounds("current-column").unwrap().size.width,
         px(160.)
     );
 }
@@ -965,7 +1009,7 @@ fn the_preview_toggle_controls_the_column_views_last_column(cx: &mut TestAppCont
     let wide = view.update(cx, |v, _| v.list_bounds_for_test()).size.width;
     assert!(
         wide > narrow,
-        "the current column takes the room: {wide:?} vs {narrow:?}"
+        "the directory strip takes the room: {wide:?} vs {narrow:?}"
     );
 
     set_preview(cx, true);

@@ -88,7 +88,10 @@ impl Explorer {
             return;
         }
         // Presses in the parent column are not the current column's: no marquee, nothing cleared.
-        if self.columns_active() && event.position.x < self.marquee_origin().x {
+        if self.columns_active()
+            && (event.position.x < self.marquee_origin().x
+                || event.position.x > self.marquee_origin().x + self.parent_column_drawn())
+        {
             return;
         }
         let additive = event.modifiers.control;
@@ -191,11 +194,12 @@ impl Explorer {
         };
         // Rows start after the list's left inset, moved by its sideways scroll; their content
         // after the row's padding, which is blank.
-        let x = position.x
-            - self.marquee_origin().x
-            - theme::list_inset()
-            - self.scroll_offset().x
-            - layout::row_pad_l();
+        let inset = if columns {
+            theme::s_8() * 2.
+        } else {
+            theme::list_inset() + layout::row_pad_l()
+        };
+        let x = position.x - self.marquee_origin().x - self.scroll_offset().x - inset;
         if x < px(0.) {
             return true;
         }
@@ -496,10 +500,14 @@ impl Explorer {
             let left = self.marquee_origin().x - origin.x;
             let start = marquee.start + self.scroll_offset() - origin;
             let end = marquee.current - origin;
-            let (start, end) = (
-                point(start.x.max(left), start.y),
-                point(end.x.max(left), end.y),
-            );
+            let bound = |x: Pixels| {
+                if self.columns_active() {
+                    x.clamp(left, left + self.parent_column_drawn())
+                } else {
+                    x.max(left)
+                }
+            };
+            let (start, end) = (point(bound(start.x), start.y), point(bound(end.x), end.y));
             let (x0, y0) = (start.x.min(end.x), start.y.min(end.y));
             let (w, h) = ((start.x - end.x).abs(), (start.y - end.y).abs());
             out.push(

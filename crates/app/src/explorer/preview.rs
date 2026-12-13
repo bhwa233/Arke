@@ -860,9 +860,7 @@ impl Explorer {
     }
 
     /// Divider on the preview pane's left edge: drag to resize the pane (app-wide), double click
-    /// to go back to the automatic width. Same feel as the Details column dividers. In the column
-    /// view it is the current folder column's divider instead (drag to size that column, double
-    /// click to fit it to its names; the preview takes the rest).
+    /// to go back to the automatic width. Same feel as the Details column dividers.
     /// `shared`: a split view's shared preview, sitting flush inside the unified paper on a 1 px
     /// hairline border.
     pub(super) fn preview_resize_handle(
@@ -887,29 +885,18 @@ impl Explorer {
             .on_start(cx.listener(move |this, e: &MouseDownEvent, window, cx| {
                 this.pressed_preview(window, cx);
                 this.preview_edge.drag_start = Some((e.position.x, this.preview_w()));
-                // In the column view this edge is the current folder column's divider.
-                this.column_view.drag = (this.columns_active() && !shared).then(|| {
-                    let current = crate::prefs::ViewColumn::Current;
-                    (current, e.position.x, this.view_column_shown_width(current))
-                });
             }))
             .on_double_click(cx.listener(move |this, _: &MouseDownEvent, window, cx| {
                 this.pressed_preview(window, cx);
-                if this.columns_active() && !shared {
-                    this.fit_view_column(crate::prefs::ViewColumn::Current, window, cx);
-                } else {
-                    crate::prefs::set_preview_width(None, cx);
-                    this.preview_edge.resized = true;
-                    this.save_preview_width(cx);
-                }
+                crate::prefs::set_preview_width(None, cx);
+                this.preview_edge.resized = true;
+                this.save_preview_width(cx);
             }))
             .on_drag(cx.listener(|this, e: &MouseMoveEvent, _, cx| {
                 this.drag_preview_edge(e.position.x, cx);
             }))
             .on_end(cx.listener(|this, _: &DragEnd, _, cx| {
                 if this.preview_edge.drag_start.take().is_some() {
-                    this.column_view.drag = None;
-                    this.save_view_column_widths(cx);
                     this.save_preview_width(cx);
                     cx.notify();
                 }
@@ -928,10 +915,6 @@ impl Explorer {
     /// The preview's edge moved during a drag, to `x`. The preview is anchored to the right edge:
     /// dragging left widens it by as much as the cursor moved since the press.
     fn drag_preview_edge(&mut self, x: Pixels, cx: &mut Context<Self>) {
-        if let Some((col, from, start)) = self.column_view.drag {
-            self.drag_view_column(col, start + x - from, cx);
-            return;
-        }
         let Some((from, start)) = self.preview_edge.drag_start else {
             return;
         };

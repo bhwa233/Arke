@@ -334,12 +334,28 @@ fn columns_view_keeps_columns_while_browsing(cx: &mut TestAppContext) {
     assert_eq!(view_mode(&view, cx), ViewMode::Columns);
     cx.simulate_keystrokes("left");
     wait_until(cx, &view, "back up", loaded(r"C:\m\one"));
-    // Sideways, as clicking a folder in the parent column does
+    go(&view, cx, r"C:\m\one\inner");
+    cx.update(|_, cx| {
+        FolderViewStore::global(cx).update(cx, |s, cx| {
+            s.record(
+                Path::new(r"C:\m\two"),
+                FolderView {
+                    view: ViewMode::Icons,
+                    icons: crate::explorer::IconSize::LARGE,
+                    column: SortColumn::Name,
+                    ascending: true,
+                    then: [None; 2],
+                },
+                cx,
+            );
+        });
+    });
     go(&view, cx, r"C:\m\two");
     assert_eq!(view_mode(&view, cx), ViewMode::Columns);
+    assert_eq!(remembered(cx, r"C:\m\two").unwrap().view, ViewMode::Icons);
+
     assert_eq!(remembered(cx, r"C:\m\one\inner"), None);
-    assert_eq!(remembered(cx, r"C:\m\two"), None);
-    assert_eq!(remembered_count(cx), 1);
+    assert_eq!(remembered_count(cx), 2);
 
     go(&view, cx, r"C:\elsewhere");
     assert_eq!(view_mode(&view, cx), ViewMode::Details);

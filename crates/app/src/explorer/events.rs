@@ -627,9 +627,15 @@ impl Explorer {
             {
                 keep.push(came_from);
             }
-            self.scroll.scroll_to_item(0, ScrollStrategy::Top);
-            // The folder we came from goes to the middle, as in Explorer.
-            self.scroll_to_cursor = (!keep.is_empty()).then_some(ScrollStrategy::Center);
+            let restored = self.columns_active() && self.transfer_column_scroll(path);
+            if !restored {
+                self.scroll.scroll_to_item(0, ScrollStrategy::Top);
+            }
+            self.scroll_to_cursor = (!keep.is_empty()).then_some(if restored {
+                ScrollStrategy::Nearest
+            } else {
+                ScrollStrategy::Center
+            });
             self.selection = Selection::default();
             self.arrival_focus = keep.first().cloned();
             if !keep.is_empty() {

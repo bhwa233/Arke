@@ -213,6 +213,7 @@ impl Explorer {
         target_parent.as_ref() == Some(&here_key)
             || here_parent.as_ref() == Some(&target_key)
             || (target_parent.is_some() && target_parent == here_parent)
+            || self.column_lists_folder(target)
             // From one drive to another in the parent column's drives (#523).
             || (super::columns::is_drive_root(here) && super::columns::is_drive_root(target))
     }

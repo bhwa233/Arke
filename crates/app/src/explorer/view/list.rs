@@ -50,7 +50,7 @@ fn list_tail() -> gpui::Pixels {
 
 /// Number of blank trailing items of height `item` that make up [`list_tail()`]. The row callbacks
 /// draw nothing for indexes past the real items, so these are just empty space.
-fn tail_items(item: Pixels) -> usize {
+pub(in crate::explorer) fn tail_items(item: Pixels) -> usize {
     if item <= px(0.) {
         return 0;
     }
@@ -288,8 +288,13 @@ impl Explorer {
             .h(height)
             .flex()
             .items_center()
-            .pl(layout::row_pad_l())
-            .pr(layout::row_pad_r())
+            .map(|d| {
+                if self.columns_active() {
+                    d.px(theme::s_8())
+                } else {
+                    d.pl(layout::row_pad_l()).pr(layout::row_pad_r())
+                }
+            })
             .gap(layout::col_gap())
             .child(wash)
     }
@@ -985,8 +990,11 @@ impl Explorer {
         .map(sideways_is_not_down)
         // Rows start a little in from the sidebar, so a marquee started beside it starts in
         // empty space (#448).
-        .pl(theme::list_inset())
-        .pr(theme::s_8() + layout::list_gutter())
+        .map(|list| if self.columns_active() {
+            list.px(theme::s_8())
+        } else {
+            list.pl(theme::list_inset()).pr(theme::s_8() + layout::list_gutter())
+        })
         .flex_1();
         self.with_scrollbars(list, &self.scroll)
     }
@@ -1465,7 +1473,7 @@ impl Explorer {
             }
         } else {
             let view_len = self.view().map(|v| v.len());
-            match &self.model {
+            let body = match &self.model {
                 _ if self.blank_disc.is_some() && view_len.unwrap_or(0) == 0 => {
                     Self::blank_disc_page(cx)
                 }
@@ -1502,40 +1510,18 @@ impl Explorer {
                 Some(_) if self.view_mode == ViewMode::Icons => {
                     self.grid_list(view_len.unwrap_or(0), focused, cx)
                 }
-                Some(_) => {
-                    let list = self.details_list(view_len.unwrap_or(0), focused, cx);
-                    if self.columns_active() {
-                        div()
-                            .relative()
-                            .flex()
-                            .flex_1()
-                            .min_h_0()
-                            .id("folder-columns")
-                            .min_w_0()
-                            .overflow_x_scroll()
-                            .track_scroll(&self.column_view.horizontal)
-                            .children(self.render_parent_columns(cx))
-                            .child(
-                                div()
-                                    .flex()
-                                    .flex_col()
-                                    .flex_1()
-                                    .min_w(layout::view_column_min())
-                                    .pt(theme::s_4())
-                                    .child(list),
-                            )
-                            .child(self.render_parent_divider(cx))
-                            .into_any_element()
-                    } else {
-                        list
-                    }
-                }
+                Some(_) => self.details_list(view_len.unwrap_or(0), focused, cx),
                 None if self.failed.is_some() => match &self.failed {
                     Some(failed) => self.render_failed(failed, cx),
                     None => message(t!("list.cannot_show").to_string().into()),
                 },
                 None if self.error.is_some() => message(t!("list.cannot_show").to_string().into()),
                 None => message(t!("info.loading").to_string().into()),
+            };
+            if self.columns_active() && self.model.is_some() {
+                self.render_folder_columns(body, cx)
+            } else {
+                body
             }
         }
     }

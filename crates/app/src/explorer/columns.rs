@@ -13,10 +13,8 @@
 //! are toggled, and its watch stops once the parent changes or the column view is left. A listing
 //! that fails says why in the column and is tried again on the next navigation or F5.
 //!
-//! The parent and current columns can be sized like Finder's: drag the divider on a column's right
-//! edge (the current column's is the preview's edge), double-click it to fit the column to its
-//! longest name. The widths are app-wide, the same in every folder. Names cut off by a narrow
-//! column show in full in a tooltip.
+//! Directory columns share one width. Drag a divider to resize them or double-click to fit the
+//! names in that column. The preview is sized independently.
 
 use std::ops::Range;
 use std::path::{Component, Path, PathBuf, Prefix};
@@ -40,7 +38,7 @@ use super::{
 use crate::assets::Icon;
 use crate::media::MediaKey;
 use crate::prefs::ViewColumn;
-use crate::settings::{Density, KeepsUnknownKeys};
+use crate::settings::KeepsUnknownKeys;
 use crate::shell::{Place, PlaceKind};
 use crate::splitter::{DragEnd, Splitter};
 use crate::theme;
@@ -108,14 +106,12 @@ fn parent_level(here: &Path) -> Option<ParentLevel> {
     }
 }
 
-/// The column view's own state: the parent folder's column, and the column divider being
-/// dragged or not saved yet. Only this module reads or changes it, except that the preview's
-/// edge is the current column's divider in this view (`preview.rs` starts and ends that drag)
-/// and leaving the column view drops the parent's column.
+/// The visible path, scroll positions and directory divider being dragged.
 pub(super) struct ColumnView {
     ancestors: Vec<ParentColumn>,
     pub(super) horizontal: gpui::ScrollHandle,
     path: Option<PathBuf>,
+    geometry: Option<(Pixels, Pixels)>,
     /// Left column (the parent folder).
     parent: Option<ParentColumn>,
     /// A column was dragged but its width is not saved yet (saved on release).
@@ -131,6 +127,7 @@ impl ColumnView {
             ancestors: Vec::new(),
             horizontal: gpui::ScrollHandle::new(),
             path: None,
+            geometry: None,
             parent: None,
             resized: None,
             drag: None,
@@ -141,6 +138,7 @@ impl ColumnView {
     pub(super) fn close_parent(&mut self) {
         self.ancestors.clear();
         self.path = None;
+        self.geometry = None;
         self.parent = None;
     }
 }
@@ -150,6 +148,52 @@ impl Explorer {
     /// a split tab draws no shared preview for this side (#806).
     pub(crate) fn columns_active(&self) -> bool {
         self.view_mode == ViewMode::Columns && !self.search.mode
+    }
+
+    pub(super) fn column_lists_folder(&self, folder: &Path) -> bool {
+        let Some(parent) = folder.parent() else {
+            return false;
+        };
+        self.column_view
+            .ancestors
+            .iter()
+            .chain(&self.column_view.parent)
+            .any(|column| matches!(&column.level, ParentLevel::Folder(dir) if super::same_folder(dir, parent)))
+    }
+
+    /// Move the visible rows and their scroll handle together when a column changes roles.
+    pub(super) fn transfer_column_scroll(&mut self, target: &Path) -> bool {
+        if let Some(column) = self
+            .column_view
+            .ancestors
+            .iter()
+            .chain(&self.column_view.parent)
+            .find(
+                |c| matches!(&c.level, ParentLevel::Folder(dir) if super::same_folder(dir, target)),
+            )
+        {
+            self.scroll = column.scroll.clone();
+            return true;
+        }
+        if let Some(model) = &self.model
+            && self.column_view.path.as_ref() == Some(&model.path)
+            && arke_core::path::parent(target).as_ref() == Some(&model.path)
+        {
+            let mut listing = self.list_parent(model.path.clone());
+            listing
+                .model
+                .set_snapshot(Arc::clone(&model.entries), model.sorted_by, model.complete);
+            listing.placed = true;
+            self.column_view
+                .ancestors
+                .extend(self.column_view.parent.take());
+            self.column_view.parent = Some(ParentColumn {
+                level: ParentLevel::Folder(model.path.clone()),
+                listing: Some(listing),
+                scroll: std::mem::replace(&mut self.scroll, UniformListScrollHandle::new()),
+            });
+        }
+        false
     }
 
     /// Called on every render: in column view, list the parent after a folder change. Nothing to
@@ -167,7 +211,8 @@ impl Explorer {
             self.column_view.close_parent();
             return;
         };
-        if self.column_view.path.as_deref() != self.current_path() {
+        let moved = self.column_view.path.as_deref() != self.current_path();
+        if moved {
             self.column_view.path = self.current_path().map(Path::to_path_buf);
             // Keep the initial parent as the left edge while navigating below it.
             let mut previous = std::mem::take(&mut self.column_view.ancestors);
@@ -204,10 +249,18 @@ impl Explorer {
                 }
             }
             self.column_view.parent = previous.into_iter().find(|c| c.level == level);
-            let width = self.parent_column_drawn() * (self.column_view.ancestors.len() + 1) as f32;
+        }
+        let width = self.parent_column_drawn();
+        let room = self.measured.pane_width - self.paper_margin_right();
+        // Reveal only the overflow, and leave manual scrolling alone between layout changes.
+        if moved
+            || (self.column_view.drag.is_none() && self.column_view.geometry != Some((room, width)))
+        {
+            self.column_view.geometry = Some((room, width));
+            let overflow = (self.ancestor_width() + width * 2. - room).max(px(0.));
             self.column_view
                 .horizontal
-                .set_offset(gpui::point(-width, px(0.)));
+                .set_offset(gpui::point(-overflow, px(0.)));
         }
         if self
             .column_view
@@ -390,15 +443,6 @@ impl Explorer {
             .filter(|p| matches!(p.kind, PlaceKind::Drive { .. }))
     }
 
-    /// Height of a parent column row.
-    fn parent_row_h(&self) -> Pixels {
-        if self.display.density == Density::Compact {
-            theme::h_row_compact()
-        } else {
-            theme::h_row_tight()
-        }
-    }
-
     /// Asks for the side column's icons (queued after the middle column's) and returns the ones
     /// already loaded.
     fn side_images(
@@ -462,7 +506,7 @@ impl Explorer {
         let known = self.known_folders(Some(&dir), &entries, range.clone(), cx);
         let show_ext = self.display.show_extensions;
         let width = self.parent_column_drawn();
-        let parent_row_h = self.parent_row_h();
+        let parent_row_h = self.row_height();
         let me = cx.entity();
         let start = range.start;
         // Items cut from the parent stay faded here after going into a folder beside them, as
@@ -476,11 +520,13 @@ impl Explorer {
                 let current = here.as_deref().is_some_and(|p| p.starts_with(&path));
                 let is_cut = faded.get(ix - start).copied().unwrap_or(false);
                 let is_dir = entry.is_dir_like();
+                let arrow = Self::column_row_tail_shown(entry);
                 let name: Arc<str> = Arc::clone(&entry.name);
                 let parent = dir.clone();
                 let shown = super::view::cells::shown_name(entry, show_ext);
-                let cut = name_width(window, &shown) > width - parent_row_chrome(is_dir);
+                let cut = name_width(window, &shown) > width - self.column_row_chrome(arrow);
                 let drop_to = is_dir.then(|| path.clone());
+                let group: SharedString = format!("column-{depth}-{ix}").into();
                 div()
                     .id(("parent-col", ix))
                     .debug_selector(move || if immediate { format!("parent-row-{ix}") } else { format!("ancestor-{depth}-row-{ix}") })
@@ -496,22 +542,23 @@ impl Explorer {
                         d.tooltip(crate::workspace::tooltip(SharedString::from(&*entry.name)))
                     })
                     .relative()
+                    .w_full()
                     .h(parent_row_h)
                     .px(theme::s_8())
                     .flex()
                     .items_center()
-                    .gap(theme::s_8())
-                    .rounded(theme::r_8())
+                    .gap(layout::col_gap())
                     .cursor_pointer()
-                    // The folder shown on the right: neutral selection (focus is there).
-                    .when(current, |d| d.bg(theme::selection()))
-                    .when(!current, |d| d.hover(|s| s.bg(theme::wash())))
+                    .group(group.clone())
+                    .child(super::view::cells::row_wash(ix, &group, current, false, false, None))
                     .text_color(if entry.is_hidden() {
                         theme::text_subtle()
                     } else {
                         theme::text()
                     })
                     .when(is_cut, |d| d.opacity(0.5))
+                    // Keep names aligned with the current column when checkboxes are enabled.
+                    .when(self.display.show_checkboxes, |d| d.child(div().w(theme::icon()).flex_none()))
                     .child(listed_visual(
                         shares,
                         entry,
@@ -526,9 +573,10 @@ impl Explorer {
                             .flex_1()
                             .min_w_0()
                             .truncate()
+                            .debug_selector(move || format!("column-name-{depth}-{ix}"))
                             .child(shown),
                     )
-                    .when(is_dir, |d| d.child(chevron()))
+                    .when(arrow, |d| d.child(chevron()))
                     // A folder here takes drops like a folder row in the list.
                     .when_some(drop_to, |d, dest| accept_drops(d, dest, Role::Column, true, &me))
                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
@@ -576,7 +624,7 @@ impl Explorer {
                 .collect()
         };
         let width = self.parent_column_drawn();
-        let row_h = self.parent_row_h();
+        let row_h = self.row_height();
         let me = cx.entity();
         let start = range.start;
         drives
@@ -584,26 +632,35 @@ impl Explorer {
             .enumerate()
             .map(|(i, (root, label, icon, current))| {
                 let ix = start + i;
-                let cut = name_width(window, &label) > width - parent_row_chrome(true);
+                let cut = name_width(window, &label) > width - self.column_row_chrome(true);
                 let open = root.clone();
                 let tip = label.clone();
+                let group: SharedString = format!("drive-{ix}").into();
                 let row = div()
                     .id(("parent-drive", ix))
                     .debug_selector(move || format!("parent-drive-{ix}"))
                     .when(cut, |d| d.tooltip(crate::workspace::tooltip(tip)))
                     .relative()
+                    .w_full()
                     .h(row_h)
                     .px(theme::s_8())
                     .flex()
                     .items_center()
-                    .gap(theme::s_8())
-                    .rounded(theme::r_8())
+                    .gap(layout::col_gap())
                     .cursor_pointer()
-                    // The drive shown on the right: neutral selection, like the folder rows.
-                    .when(current, |d| d.bg(theme::selection()))
-                    .when(!current, |d| d.hover(|s| s.bg(theme::wash())))
+                    .group(group.clone())
+                    .child(super::view::cells::row_wash(
+                        ix, &group, current, false, false, None,
+                    ))
                     .text_color(theme::text())
-                    .child(crate::assets::tinted(icon, theme::icon(), theme::text_muted()))
+                    .when(self.display.show_checkboxes, |d| {
+                        d.child(div().w(theme::icon()).flex_none())
+                    })
+                    .child(crate::assets::tinted(
+                        icon,
+                        theme::icon(),
+                        theme::text_muted(),
+                    ))
                     .child(div().flex_1().min_w_0().truncate().child(label))
                     .child(chevron());
                 accept_drops(row, root, Role::Column, true, &me)
@@ -620,7 +677,51 @@ impl Explorer {
         self.parent_column_drawn() * self.column_view.ancestors.len() as f32
     }
 
-    pub(super) fn render_parent_columns(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    pub(super) fn render_folder_columns(
+        &self,
+        body: AnyElement,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let horizontal = self.column_view.horizontal.clone();
+        let current = div()
+            .debug_selector(|| "current-column".to_owned())
+            .flex()
+            .flex_col()
+            .flex_none()
+            .w(self.parent_column_drawn())
+            .h_full()
+            .pt(theme::s_4())
+            .border_r_1()
+            .border_color(theme::line())
+            .overflow_hidden()
+            .child(body);
+        let strip = div()
+            .relative()
+            .flex()
+            .flex_1()
+            .min_w_0()
+            .id("folder-columns")
+            .overflow_x_scroll()
+            .track_scroll(&horizontal)
+            .children(self.render_parent_columns(cx))
+            .child(current)
+            .child(self.render_column_divider(ViewColumn::Parent, cx))
+            .child(self.render_column_divider(ViewColumn::Current, cx));
+        div()
+            .relative()
+            .flex()
+            .flex_1()
+            .min_h_0()
+            .min_w_0()
+            .child(strip)
+            .child(crate::scrollbar::hscrollbar(
+                horizontal,
+                std::rc::Rc::clone(&self.hscrollbar_drag),
+            ))
+            .into_any_element()
+    }
+
+    fn render_parent_columns(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         (0..=self.column_view.ancestors.len())
             .map(|depth| self.render_parent_column(depth, cx))
             .collect()
@@ -637,6 +738,7 @@ impl Explorer {
                 }
             })
             .w(self.parent_column_drawn())
+            .overflow_hidden()
             .flex_none()
             .h_full()
             .flex()
@@ -683,7 +785,7 @@ impl Explorer {
             .child(
                 uniform_list(
                     ("parent-column", depth),
-                    len,
+                    len + super::view::list::tail_items(self.row_height()),
                     cx.processor(move |this, range: Range<usize>, window, cx| {
                         this.render_parent_rows(depth, range, window, cx)
                     }),
@@ -725,39 +827,16 @@ impl Explorer {
         Self::column_row_tail_shown(entry).then(|| chevron().into_any_element())
     }
 
-    /// Width of the parent column: what the user gave it, or the default.
-    pub(super) fn parent_column_width() -> Pixels {
-        crate::prefs::view_column_width(ViewColumn::Parent).unwrap_or_else(parent_w)
-    }
-
-    /// Width the parent column is drawn at: [`Self::parent_column_width`], but no more than this
-    /// pane leaves it. The width is shared by all panes, so one set in a wide pane would otherwise
-    /// squeeze the current column to nothing in a split tab or a smaller window.
+    /// Prefer the saved parent width; older settings may have only a current width.
     pub(super) fn parent_column_drawn(&self) -> Pixels {
-        self.fit_input(self.measured.paper_width, self.measured.screen.0.width)
-            .parent_w
+        crate::prefs::view_column_width(ViewColumn::Parent)
+            .or_else(|| crate::prefs::view_column_width(ViewColumn::Current))
+            .unwrap_or_else(parent_w)
+            .min(self.view_column_room())
     }
 
-    /// How wide `col` is drawn (the current column: what the parent left of the list at the last
-    /// paint, so also while it fills the room).
-    pub(super) fn view_column_shown_width(&self, col: ViewColumn) -> Pixels {
-        let parent = self.parent_column_drawn();
-        match col {
-            ViewColumn::Parent => parent,
-            ViewColumn::Current => {
-                (self.list_bounds.get().size.width - parent - self.ancestor_width())
-                    .max(layout::view_column_min())
-            }
-        }
-    }
-
-    /// Widest `col` may be made in this pane now.
-    fn view_column_room(&self, col: ViewColumn) -> Pixels {
-        let input = self.fit_input(self.measured.paper_width, self.measured.screen.0.width);
-        match col {
-            ViewColumn::Parent => layout::parent_room(&input),
-            ViewColumn::Current => layout::current_room(&input),
-        }
+    fn view_column_room(&self) -> Pixels {
+        (self.measured.pane_width - self.paper_margin_right()).max(layout::view_column_min())
     }
 
     /// A divider moved during a drag: size `col` to `width`, kept between the minimum and what
@@ -768,8 +847,8 @@ impl Explorer {
         width: Pixels,
         cx: &mut Context<Self>,
     ) {
-        let width = width.clamp(layout::view_column_min(), self.view_column_room(col));
-        crate::prefs::set_view_column_width(col, Some(width), cx);
+        let width = width.clamp(layout::view_column_min(), self.view_column_room());
+        crate::prefs::set_view_column_width(ViewColumn::Parent, Some(width), cx);
         self.column_view.resized = Some(col);
         cx.notify();
     }
@@ -801,17 +880,14 @@ impl Explorer {
             .iter()
             .map(|n| name_width(window, n))
             .fold(px(0.), Ord::max);
-        let chrome = match col {
-            ViewColumn::Parent => parent_row_chrome(true),
-            ViewColumn::Current => self.current_row_chrome(true),
-        };
+        let chrome = self.column_row_chrome(true);
         // A little air so subpixel rounding never truncates the widest name.
         let width = (chrome + widest + theme::s_4())
             .ceil()
             .clamp(layout::view_column_min(), layout::view_column_fit_max())
-            .min(self.view_column_room(col));
+            .min(self.view_column_room());
         log::info!("column view fit: {col:?} {width:?}");
-        crate::prefs::set_view_column_width(col, Some(width), cx);
+        crate::prefs::set_view_column_width(ViewColumn::Parent, Some(width), cx);
         self.column_view.resized = Some(col);
         self.save_view_column_widths(cx);
     }
@@ -836,15 +912,9 @@ impl Explorer {
         cx.notify();
     }
 
-    /// Room a current column row takes besides its name: the list's left inset, right padding and
-    /// gutter, the row's padding, the checkbox and icon, and the folder arrow (`chevron`).
-    fn current_row_chrome(&self, chevron: bool) -> Pixels {
-        let mut w = theme::list_inset()
-            + theme::s_8()
-            + layout::list_gutter()
-            + layout::row_pad_l()
-            + layout::row_pad_r()
-            + self.name_lead(None);
+    /// Border, list and row padding, checkbox if enabled, icon and folder arrow.
+    fn column_row_chrome(&self, chevron: bool) -> Pixels {
+        let mut w = px(1.) + theme::s_8() * 4. + self.name_lead(None);
         if chevron {
             w += layout::col_gap() + theme::icon_sm();
         }
@@ -860,12 +930,12 @@ impl Explorer {
         let Some(entries) = self.view() else {
             return Vec::new();
         };
-        let width = self.view_column_shown_width(ViewColumn::Current);
+        let width = self.parent_column_drawn();
         let in_cloud = self.current_path().is_some_and(|p| self.in_cloud(p));
         range
             .filter_map(|ix| entries.get(ix))
             .map(|entry| {
-                let mut room = width - self.current_row_chrome(Self::column_row_tail_shown(entry));
+                let mut room = width - self.column_row_chrome(Self::column_row_tail_shown(entry));
                 // The sync or compare badge after the name, roughly.
                 if in_cloud {
                     room -= theme::s_12() + theme::icon();
@@ -886,15 +956,27 @@ impl Explorer {
         entry.is_dir_like() && arke_core::filetype::file_kind(entry) == FileKind::Folder
     }
 
-    /// The parent column's divider, over its right border (drawn above the current column, whose
-    /// left padding it covers, so rows on either side keep their clicks): drag to size the
-    /// column, double-click to fit it to its names.
-    pub(super) fn render_parent_divider(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    /// Both dividers size the shared width, but fit to the names on their own left.
+    fn render_column_divider(&self, col: ViewColumn, cx: &mut Context<Self>) -> impl IntoElement {
+        let (id, count) = match col {
+            ViewColumn::Parent => ("parent-column-resize", self.column_view.ancestors.len() + 1),
+            ViewColumn::Current => (
+                "current-column-resize",
+                self.column_view.ancestors.len() + 2,
+            ),
+        };
+        let count = count as f32;
+        // Keep the last hit area within the strip so it doesn't add scrollable space.
+        let inset = if col == ViewColumn::Current {
+            theme::s_8()
+        } else {
+            theme::s_4()
+        };
         let hit = div()
             .absolute()
             .top_0()
             .bottom_0()
-            .left(self.ancestor_width() + self.parent_column_drawn() - theme::s_4())
+            .left(self.parent_column_drawn() * count - inset)
             .w(theme::s_8())
             // Presses stay here: the list under it would clear the selection.
             .occlude();
@@ -902,29 +984,36 @@ impl Explorer {
             .absolute()
             .top_0()
             .bottom_0()
-            .left(theme::s_4() - px(1.))
+            .left(inset - px(1.))
             .w(px(2.));
-        let dragging = matches!(self.column_view.drag, Some((ViewColumn::Parent, ..)));
-        Splitter::new("parent-column-resize", gpui::CursorStyle::ResizeColumn)
+        let dragging = self
+            .column_view
+            .drag
+            .is_some_and(|(active, ..)| active == col);
+        Splitter::new(id, gpui::CursorStyle::ResizeColumn)
             .dragging(dragging)
-            // Like the preview's edge: the drag moves the divider by as much as the cursor moved
-            // since the press, so it neither jumps nor lags.
-            .on_start(cx.listener(|this, e: &MouseDownEvent, _, cx| {
+            .on_start(cx.listener(move |this, e: &MouseDownEvent, _, cx| {
                 this.activate_on_press(cx);
-                this.column_view.drag =
-                    Some((ViewColumn::Parent, e.position.x, this.parent_column_drawn()));
+                this.column_view.drag = Some((col, e.position.x, this.parent_column_drawn()));
             }))
-            .on_double_click(cx.listener(|this, _: &MouseDownEvent, window, cx| {
+            .on_double_click(cx.listener(move |this, _: &MouseDownEvent, window, cx| {
                 this.activate_on_press(cx);
-                this.fit_view_column(ViewColumn::Parent, window, cx);
+                this.fit_view_column(col, window, cx);
             }))
-            .on_drag(cx.listener(|this, e: &gpui::MouseMoveEvent, _, cx| {
-                if let Some((ViewColumn::Parent, from, start)) = this.column_view.drag {
-                    this.drag_view_column(ViewColumn::Parent, start + e.position.x - from, cx);
+            .on_drag(cx.listener(move |this, e: &gpui::MouseMoveEvent, _, cx| {
+                if let Some((active, from, start)) = this.column_view.drag
+                    && active == col
+                {
+                    // Every column to the left grows by the same share of the drag.
+                    this.drag_view_column(col, start + (e.position.x - from) / count, cx);
                 }
             }))
-            .on_end(cx.listener(|this, _: &DragEnd, _, cx| {
-                if matches!(this.column_view.drag, Some((ViewColumn::Parent, ..))) {
+            .on_end(cx.listener(move |this, _: &DragEnd, _, cx| {
+                if this
+                    .column_view
+                    .drag
+                    .is_some_and(|(active, ..)| active == col)
+                {
                     this.column_view.drag = None;
                     this.save_view_column_widths(cx);
                     cx.notify();
@@ -1011,16 +1100,6 @@ fn parent_empty(column: Div, dir: &Path) -> AnyElement {
                 .child(state),
         )
         .into_any_element()
-}
-
-/// Room a parent column row takes besides its name: the column's border, the list's and the
-/// row's padding, the icon, and the folder arrow (`chevron`).
-fn parent_row_chrome(chevron: bool) -> Pixels {
-    let mut w = px(1.) + theme::s_8() * 4. + theme::icon() + theme::s_8();
-    if chevron {
-        w += theme::s_8() + theme::icon_sm();
-    }
-    w
 }
 
 /// Width of a row's name as drawn.
