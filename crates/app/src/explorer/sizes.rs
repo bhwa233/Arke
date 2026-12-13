@@ -248,6 +248,7 @@ impl Drop for TotalWalk {
 pub(crate) struct FolderSizes {
     /// Folder that `sizes` belongs to (computing or done)
     dir: Option<PathBuf>,
+    network: bool,
     /// Shared as `Arc` so background sorting doesn't copy it
     sizes: Arc<HashMap<Arc<str>, u64>>,
     /// Handed to the worker, not computed yet
@@ -406,11 +407,6 @@ pub(crate) enum FolderSize {
     Computing,
 }
 
-fn enabled(cx: &App) -> bool {
-    cx.try_global::<crate::settings::GlobalSettings>()
-        .is_some_and(|g| g.0.read(cx).settings.folder_sizes)
-}
-
 /// Subfolder names with their modified times, as listed.
 type Subfolders = Vec<(Arc<str>, Option<SystemTime>)>;
 
@@ -418,11 +414,20 @@ impl Explorer {
     /// Before each render: once the current folder is listed, look up what is known and hand
     /// what isn't to the worker (the ones on screen, selected, or all when sorting by size).
     pub(super) fn sync_folder_sizes(&mut self, cx: &mut Context<Self>) {
-        let on = enabled(cx) && !self.search.mode;
+        let Some(global) = cx.try_global::<crate::settings::GlobalSettings>() else {
+            return;
+        };
+        let settings = &global.0.read(cx).settings;
+        let network_enabled = settings.network_folder_sizes;
+        let on = settings.folder_sizes && !self.search.mode;
         let shown = self.model.as_ref().map(|m| m.path.as_path());
         // Folder changed (or turned off): drop the previous folder's sizes, or same-named
         // subfolders would show wrong values.
-        if self.folder_sizes.dir.is_some() && (!on || self.folder_sizes.dir.as_deref() != shown) {
+        if self.folder_sizes.dir.is_some()
+            && (!on
+                || self.folder_sizes.dir.as_deref() != shown
+                || (self.folder_sizes.network && !network_enabled))
+        {
             self.folder_sizes.clear();
             self.ensure_sorted(cx);
         }
@@ -441,9 +446,11 @@ impl Explorer {
             return;
         }
         let path = model.path.clone();
-        // Skip network locations; while the local check is still running, wait (it redraws when
-        // done).
-        if !self.media.update(cx, |m, _| m.media_allowed(&path)) {
+        let network = arke_core::fs::is_network_path(&path);
+        // Preserve the shared local-disk gate for local sizes, thumbnails and cloud states.
+        if (network && !network_enabled)
+            || (!network && !self.media.update(cx, |m, _| m.media_allowed(&path)))
+        {
             return;
         }
         let dirs: Subfolders = model
@@ -475,6 +482,7 @@ impl Explorer {
         self.folder_sizes.seen = dirs.into_iter().collect();
         self.folder_sizes.tree_checked = None;
         self.folder_sizes.dir = Some(path.clone());
+        self.folder_sizes.network = network;
         self.folder_sizes.queue = Some(Arc::new(SizeQueue {
             dir: path,
             reuse,

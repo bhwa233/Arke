@@ -1030,8 +1030,10 @@ pub(crate) struct Settings {
     pub(crate) external_copy: String,
     /// Double click on empty list space goes up one level.
     pub(crate) double_click_up: bool,
-    /// Compute folder sizes in the background (local disks only).
+    /// Compute folder sizes in the background.
     pub(crate) folder_sizes: bool,
+    /// Compute folder sizes on network locations too.
+    pub(crate) network_folder_sizes: bool,
     /// Treat dot-prefixed items (`.git`, `.vscode`) as hidden.
     pub(crate) hide_dotfiles: bool,
     /// Show protected system files (hidden + system). Hidden by default even when hidden items are shown.
@@ -1271,6 +1273,7 @@ impl Default for Settings {
             external_copy: String::new(),
             double_click_up: false,
             folder_sizes: true,
+            network_folder_sizes: false,
             // As every Linux file manager does: the home folder is full of them.
             hide_dotfiles: cfg!(unix),
             show_protected: false,

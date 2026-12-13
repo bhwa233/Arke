@@ -2823,16 +2823,38 @@ settings.folder_sizes:
   fr: "Calculer la taille des dossiers"
   ko: "폴더 크기 계산"
 settings.folder_sizes_desc:
-  en: "Local drives only"
-  zh-TW: "只計算本機磁碟"
-  zh-CN: "仅限本地磁盘"
-  de: Nur lokale Laufwerke
-  es: Solo unidades locales
-  pt-BR: Somente unidades locais
-  ja: ローカル ドライブのみ
-  ru: "Только локальные диски"
-  fr: "Lecteurs locaux uniquement"
-  ko: "로컬 드라이브만"
+  en: "Calculate folder sizes in the background"
+  zh-TW: "在背景計算資料夾大小"
+  zh-CN: "在后台计算文件夹大小"
+  de: Ordnergrößen im Hintergrund berechnen
+  es: Calcular tamaños de carpeta en segundo plano
+  pt-BR: Calcular tamanhos de pastas em segundo plano
+  ja: フォルダー サイズをバックグラウンドで計算
+  ru: "Вычислять размеры папок в фоновом режиме"
+  fr: "Calculer la taille des dossiers en arrière-plan"
+  ko: "백그라운드에서 폴더 크기 계산"
+settings.network_folder_sizes:
+  en: "Calculate folder sizes on network locations"
+  zh-TW: "計算網路位置的資料夾大小"
+  zh-CN: "计算网络位置的文件夹大小"
+  de: Ordnergrößen an Netzwerkorten berechnen
+  es: Calcular tamaños de carpeta en ubicaciones de red
+  pt-BR: Calcular tamanhos de pastas em locais de rede
+  ja: ネットワーク上のフォルダー サイズを計算
+  ru: "Вычислять размеры папок в сетевых расположениях"
+  fr: "Calculer la taille des dossiers sur les emplacements réseau"
+  ko: "네트워크 위치의 폴더 크기 계산"
+settings.network_folder_sizes_desc:
+  en: "May take longer because folders are read from the server"
+  zh-TW: "需從伺服器讀取資料夾，可能需要較長時間"
+  zh-CN: "需从服务器读取文件夹，可能需要较长时间"
+  de: Kann länger dauern, da Ordner vom Server gelesen werden
+  es: Puede tardar más porque las carpetas se leen del servidor
+  pt-BR: Pode demorar mais porque as pastas são lidas do servidor
+  ja: サーバーからフォルダーを読み取るため時間がかかる場合があります
+  ru: "Может занять больше времени, так как папки читаются с сервера"
+  fr: "Peut prendre plus de temps, car les dossiers sont lus depuis le serveur"
+  ko: "서버에서 폴더를 읽으므로 시간이 더 걸릴 수 있습니다"
 settings.about:
   en: "About and updates"
   zh-TW: "關於與更新"

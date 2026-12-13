@@ -734,6 +734,15 @@ pub(super) static ROWS: &[Row] = &[
     )
     .holds(on_off!(folder_sizes)),
     Row::new(
+        (P::Browsing, G::Shown, 71),
+        "network-folder-sizes",
+        "settings.network_folder_sizes",
+        files::network_folder_sizes,
+    )
+    .when(|p| p.s.folder_sizes)
+    .sub()
+    .holds(on_off!(network_folder_sizes)),
+    Row::new(
         (P::Browsing, G::Clicking, 10),
         "single-click",
         "settings.single_click",

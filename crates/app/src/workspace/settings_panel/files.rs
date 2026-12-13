@@ -88,6 +88,13 @@ on_off_row!(
     "folder-sizes",
     folder_sizes
 );
+on_off_line!(
+    network_folder_sizes,
+    t!("settings.network_folder_sizes"),
+    Some(t!("settings.network_folder_sizes_desc")),
+    "network-folder-sizes",
+    network_folder_sizes
+);
 
 /// "Show thumbnails"; network locations have a line of their own under it.
 pub(super) fn thumbnails(p: &Page<'_>, cx: &mut Context<SettingsPanel>) -> AnyElement {
