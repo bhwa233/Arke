@@ -159,8 +159,6 @@ pub(crate) enum MenuCommand {
     OpenFolderSplit(crate::workspace::groups::Direction),
     /// Open the targeted folder in the existing adjacent pane in `Direction`.
     OpenFolderInPane(crate::workspace::groups::Direction),
-    /// Folder: open it in the other side of a split tab, splitting the tab when it isn't.
-    OpenInSplit,
     ExtractToFolder,
     ExtractHere,
     Cut,

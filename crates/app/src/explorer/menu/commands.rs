@@ -122,11 +122,6 @@ impl Explorer {
                     });
                 }
             }
-            C::OpenInSplit => {
-                if let Some((path, true)) = targets.first().cloned() {
-                    cx.emit(ExplorerEvent::OpenInSplit { path });
-                }
-            }
             C::ExtractToFolder | C::ExtractHere => {
                 // Several selected: each in turn, in the order of the selection (#407).
                 for (path, dir) in &targets {
@@ -214,7 +209,14 @@ impl Explorer {
                 }
             }
             C::OpenInNewWindow => {
-                if let Some((path, true)) = targets.first().cloned() {
+                if let Some((path, is_dir)) = targets.first() {
+                    let path = if *is_dir {
+                        path.clone()
+                    } else {
+                        path.parent()
+                            .map(PathBuf::from)
+                            .unwrap_or_else(|| path.clone())
+                    };
                     crate::instance::open_new_window(Some(path));
                 }
             }

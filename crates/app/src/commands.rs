@@ -421,8 +421,6 @@ pub(crate) static COMMANDS: &[Command] = &[
         ["ctrl-enter"],
         crate::explorer::OpenInNewTab
     ),
-    // No key by default: Shift+Enter is "open location" in search results.
-    command!("open_in_split", LIST, [], crate::explorer::OpenInSplit),
     command!(
         "open_location",
         LIST,

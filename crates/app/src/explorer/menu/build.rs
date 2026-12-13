@@ -907,13 +907,12 @@ impl Explorer {
             }
         }
         entries.push(MenuEntry::Separator);
-        if single && *is_dir {
+        if single {
             entries.push(item(
                 lab("new_window", t!("menu.open_new_window")),
                 None,
                 C::OpenInNewWindow,
             ));
-            entries.push(item(t!("menu.open_in_split"), None, C::OpenInSplit));
         }
         // Apps the user added, single selection only: a folder's as rows of their own, a file's
         // in its "Open with" submenu (#821).

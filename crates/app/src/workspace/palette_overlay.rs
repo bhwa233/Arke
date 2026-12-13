@@ -1,12 +1,11 @@
 //! The Ctrl+T palette (Ctrl+Shift+P for commands) over the window: what it lists from this
 //! window, and what a choice does.
 
-use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use gpui::{App, Context, Entity, Window, prelude::*};
 
-use super::{NewTab, OpenCommandPalette, OpenPalette, Workspace, home, sidebar};
+use super::{NewTab, OpenCommandPalette, OpenPalette, Workspace, sidebar};
 use crate::palette::{Candidate, Command, LocationPalette, PaletteEvent, Source, Target};
 use crate::settings::{NewTabAction, SettingsStore};
 
@@ -157,26 +156,6 @@ impl Workspace {
         self.close_palette(window, cx);
     }
 
-    /// Opens `path` in the side of tab `tab_ix` that isn't `from_pane`, splitting the tab first
-    /// when it isn't (the palette's Shift+Enter, a folder's "Open in split pane").
-    pub(super) fn open_in_split(
-        &mut self,
-        tab_ix: usize,
-        from_pane: usize,
-        path: PathBuf,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if self.tabs[tab_ix].is_split() {
-            let other = 1 - from_pane.min(1);
-            let view = self.tabs[tab_ix].panes[other].view.clone();
-            view.update(cx, |e, cx| e.navigate(path, arke_core::NavKind::New, cx));
-            self.activate_pane(tab_ix, other, window, cx);
-        } else {
-            self.split(tab_ix, path, window, cx);
-        }
-    }
-
     fn on_palette_event(
         &mut self,
         _: &Entity<LocationPalette>,
@@ -184,24 +163,16 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let PaletteEvent::Chosen { target, split } = event else {
+        let PaletteEvent::Chosen { target } = event else {
             self.dismiss_palette(window, cx);
             return;
         };
         self.close_palette(window, cx);
         let path = match target {
-            Target::Tab(ix) if !split => {
+            Target::Tab(ix) => {
                 self.activate(*ix, window, cx);
                 return;
             }
-            Target::Tab(ix) => match self.tabs.get(*ix) {
-                Some(tab) => tab
-                    .view()
-                    .read(cx)
-                    .display_path()
-                    .map_or_else(home, Path::to_path_buf),
-                None => return,
-            },
             Target::Path(path) => path.clone(),
             Target::Workspace(name) => {
                 self.open_saved_workspace(name, cx);
@@ -213,16 +184,12 @@ impl Workspace {
             }
         };
 
-        if *split {
-            self.open_to_side(self.active_group(), path, window, cx);
+        let at = self.tabs.len();
+        if crate::explorer::same_folder(&path, &self.current_dir(cx)) {
+            // "New tab here" asks for a second tab on this folder.
+            self.open_tab(path, at, true, window, cx);
         } else {
-            let at = self.tabs.len();
-            if crate::explorer::same_folder(&path, &self.current_dir(cx)) {
-                // "New tab here" asks for a second tab on this folder.
-                self.open_tab(path, at, true, window, cx);
-            } else {
-                self.open_folder_tab(path, at, true, window, cx);
-            }
+            self.open_folder_tab(path, at, true, window, cx);
         }
     }
 }

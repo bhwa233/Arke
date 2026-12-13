@@ -11,10 +11,10 @@ use gpui::{App, Context, KeyDownEvent, MouseDownEvent, Pixels, ScrollStrategy, W
 use super::{
     AppEvent, CursorFirst, CursorLast, CursorLeft, CursorNext, CursorPrev, CursorRight, Escape,
     Explorer, ExplorerEvent, ExtendFirst, ExtendLast, ExtendLeft, ExtendNext, ExtendPageDown,
-    ExtendPageUp, ExtendPrev, ExtendRight, GoUp, MoveLeft, MoveRight, OpenInNewTab, OpenInSplit,
-    OpenLocation, OpenSelected, SelectAll, SelectFirst, SelectLast, SelectNext, SelectPageDown,
-    SelectPageUp, SelectPrev, ShowProperties, SpacePreview, Step, ToggleCursor, ViewColumns,
-    ViewDetails, ViewMode, preview, spawn_thread,
+    ExtendPageUp, ExtendPrev, ExtendRight, GoUp, MoveLeft, MoveRight, OpenInNewTab, OpenLocation,
+    OpenSelected, SelectAll, SelectFirst, SelectLast, SelectNext, SelectPageDown, SelectPageUp,
+    SelectPrev, ShowProperties, SpacePreview, Step, ToggleCursor, ViewColumns, ViewDetails,
+    ViewMode, preview, spawn_thread,
 };
 use crate::press_guard::is_double_click;
 use crate::settings::Density;
@@ -615,20 +615,6 @@ impl Explorer {
                 path,
                 activate: true,
             });
-        }
-    }
-
-    /// "Open in split pane": the folder under the cursor opens beside this one.
-    pub(super) fn open_in_split(
-        &mut self,
-        _: &OpenInSplit,
-        _: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if let Some(ix) = self.current_cursor()
-            && let Some((path, true)) = self.path_at(ix)
-        {
-            cx.emit(ExplorerEvent::OpenInSplit { path });
         }
     }
 

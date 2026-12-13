@@ -1132,17 +1132,6 @@ menu.open_new_window:
   ru: "Открыть в новом окне"
   fr: "Ouvrir dans une nouvelle fenêtre"
   ko: "새 창에서 열기"
-menu.open_in_split:
-  en: Open in split pane
-  zh-TW: 在分割窗格開啟
-  zh-CN: 在拆分窗格中打开
-  de: Im geteilten Bereich öffnen
-  es: Abrir en panel dividido
-  pt-BR: Abrir no painel dividido
-  ja: 分割ペインで開く
-  ru: "Открыть в разделённой панели"
-  fr: "Ouvrir dans le volet divisé"
-  ko: "분할 창에서 열기"
 menu.format_drive:
   en: Format…
   zh-TW: 格式化…

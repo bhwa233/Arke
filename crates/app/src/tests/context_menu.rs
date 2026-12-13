@@ -374,12 +374,14 @@ fn context_menu_items_selection_and_keyboard(cx: &mut TestAppContext) {
         labels.contains(&t!("menu.properties").into_owned()),
         "{labels:?}"
     );
-    assert!(
-        !labels.contains(&t!("menu.open_new_window").into_owned()),
-        "files should not offer \"Open in new window\""
+    assert!(labels.contains(&t!("menu.open_new_window").into_owned()));
+    crate::instance::take_new_windows();
+    run_command(&view, cx, MenuCommand::OpenInNewWindow);
+    assert_eq!(
+        crate::instance::take_new_windows(),
+        [Some(PathBuf::from(r"C:\c"))]
     );
-    // The menu has focus: Esc closes it.
-    cx.simulate_keystrokes("escape");
+    // Running the command closes the menu.
     assert!(menu_labels(&view, cx).is_none());
 
     // Right-click inside a multi-selection keeps it.

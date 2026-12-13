@@ -216,17 +216,6 @@ palette.hint_open:
   ru: "Открыть в новой вкладке"
   fr: "Ouvrir dans un nouvel onglet"
   ko: "새 탭에서 열기"
-palette.hint_split:
-  en: "Open side by side"
-  zh-TW: "並排開啟"
-  zh-CN: "并排打开"
-  de: Nebeneinander öffnen
-  es: Abrir en paralelo
-  pt-BR: Abrir lado a lado
-  ja: 並べて開く
-  ru: "Открыть рядом"
-  fr: "Ouvrir côte à côte"
-  ko: "나란히 열기"
 palette.find_files_hint:
   en: "Find files: search box at the top right (Ctrl+F)"
   zh-TW: 找檔案：右上角的搜尋框（Ctrl+F）
@@ -1872,17 +1861,6 @@ cmd.select_all:
   ru: "Выделить все"
   fr: "Tout sélectionner"
   ko: "모두 선택"
-cmd.open_in_split:
-  en: Open folder in split pane
-  zh-TW: 在分割窗格開啟資料夾
-  zh-CN: 在拆分窗格中打开文件夹
-  de: Ordner im geteilten Bereich öffnen
-  es: Abrir carpeta en panel dividido
-  pt-BR: Abrir pasta no painel dividido
-  ja: フォルダーを分割ペインで開く
-  ru: "Открыть папку в разделённой панели"
-  fr: "Ouvrir le dossier dans le volet divisé"
-  ko: "폴더를 분할 창에서 열기"
 cmd.open_in_new_tab:
   en: Open in new tab
   zh-TW: 在新分頁開啟

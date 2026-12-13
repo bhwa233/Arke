@@ -5,8 +5,7 @@
 //! `%`, `~`, ...), the first row is "go to this path". The filesystem is never touched; navigation
 //! handles missing paths.
 //!
-//! Enter opens a new tab (or switches to an already open one); Shift+Enter opens in a split beside
-//! the current tab; Esc closes.
+//! Enter opens a new tab (or switches to an already open one); Esc closes.
 //!
 //! Finding files (including this PC) is the search box's job (`explorer/scope.rs`); this is
 //! locations only.
@@ -30,7 +29,7 @@ use crate::shell::Shell;
 use crate::text_input::{InputEvent, TextInput};
 use crate::theme::{self, UiFont as _};
 
-actions!(palette, [PaletteUp, PaletteDown, PaletteSplit]);
+actions!(palette, [PaletteUp, PaletteDown]);
 
 const CONTEXT: &str = "LocationPalette";
 /// Max rows
@@ -43,7 +42,6 @@ pub(crate) fn bind_keys(cx: &mut App) {
     cx.bind_keys([
         KeyBinding::new("up", PaletteUp, ctx),
         KeyBinding::new("down", PaletteDown, ctx),
-        KeyBinding::new("shift-enter", PaletteSplit, ctx),
     ]);
 }
 
@@ -89,7 +87,7 @@ pub(crate) struct Candidate {
 
 #[derive(Clone, Debug)]
 pub(crate) enum PaletteEvent {
-    Chosen { target: Target, split: bool },
+    Chosen { target: Target },
     Dismissed,
 }
 
@@ -129,7 +127,7 @@ impl LocationPalette {
         let subscription =
             cx.subscribe_in(&input, window, |this, _, event, window, cx| match event {
                 InputEvent::Changed => this.refresh(cx),
-                InputEvent::Confirm => this.choose(false, window, cx),
+                InputEvent::Confirm => this.choose(window, cx),
                 InputEvent::Cancel => cx.emit(PaletteEvent::Dismissed),
             });
         let focus = input.read(cx).focus_handle(cx);
@@ -249,13 +247,12 @@ impl LocationPalette {
         cx.notify();
     }
 
-    fn choose(&mut self, split: bool, _: &mut Window, cx: &mut Context<Self>) {
+    fn choose(&mut self, _: &mut Window, cx: &mut Context<Self>) {
         let Some(row) = self.rows.get(self.highlighted) else {
             return;
         };
-        // In a split, "switch to open tab" makes no sense; open the same folder beside it instead.
         let target = row.candidate.target.clone();
-        cx.emit(PaletteEvent::Chosen { target, split });
+        cx.emit(PaletteEvent::Chosen { target });
     }
 
     fn up(&mut self, _: &PaletteUp, _: &mut Window, cx: &mut Context<Self>) {
@@ -266,10 +263,6 @@ impl LocationPalette {
     fn down(&mut self, _: &PaletteDown, _: &mut Window, cx: &mut Context<Self>) {
         self.highlighted = (self.highlighted + 1).min(self.rows.len().saturating_sub(1));
         cx.notify();
-    }
-
-    fn split(&mut self, _: &PaletteSplit, window: &mut Window, cx: &mut Context<Self>) {
-        self.choose(true, window, cx);
     }
 
     fn render_row(&self, ix: usize, row: &Row, cx: &mut Context<Self>) -> impl IntoElement {
@@ -359,7 +352,7 @@ impl LocationPalette {
             )
             .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                 this.highlighted = ix;
-                this.choose(false, window, cx);
+                this.choose(window, cx);
             }))
     }
 }
@@ -395,9 +388,6 @@ impl LocationPalette {
                 }
                 .to_string(),
             ))
-            .when(!commands, |d| {
-                d.child(hint("Shift+Enter", t!("palette.hint_split").to_string()))
-            })
             .child(hint("Esc", t!("palette.hint_close").to_string()))
             // File search is in the search box at the top right.
             .when(!commands, |d| {
@@ -510,7 +500,6 @@ impl Render for LocationPalette {
             .key_context(CONTEXT)
             .on_action(cx.listener(Self::up))
             .on_action(cx.listener(Self::down))
-            .on_action(cx.listener(Self::split))
             .w(crate::theme::scaled_px(640.))
             .flex()
             .flex_col()

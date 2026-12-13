@@ -177,9 +177,6 @@ actions!(
         Escape,
         OpenSelected,
         OpenInNewTab,
-        /// The folder under the cursor opens in the other side of a split tab, splitting it first
-        /// when it isn't (no key by default).
-        OpenInSplit,
         /// Alt+Enter: the Properties window for the selection.
         ShowProperties,
         OpenLocation,
@@ -605,10 +602,6 @@ pub(crate) enum ExplorerEvent {
         path: PathBuf,
         direction: crate::workspace::groups::Direction,
         split: bool,
-    },
-    /// Open `path` in the other side of this tab's split, splitting the tab first when it isn't.
-    OpenInSplit {
-        path: PathBuf,
     },
     /// A pinned tab was asked to go to another folder: it stays, and `path` opens in a new tab
     /// with `select` selected there.

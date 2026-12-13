@@ -14,6 +14,10 @@ pub fn resolve_input(current: &Path, input: &str) -> Option<PathBuf> {
     if let Some(url) = crate::remote::RemoteUrl::parse_input(trimmed) {
         return Some(url.to_path());
     }
+    #[cfg(windows)]
+    let linux_drive_path = linux_drive_path(trimmed);
+    #[cfg(windows)]
+    let trimmed = linux_drive_path.as_deref().unwrap_or(trimmed);
     // Relative input inside a remote folder stays on that server.
     if let Some(here) = crate::remote::RemoteUrl::from_path(current) {
         return Some(here.join(trimmed).to_path());
@@ -37,6 +41,22 @@ pub fn resolve_input(current: &Path, input: &str) -> Option<PathBuf> {
         current.join(p)
     };
     Some(normalize(&joined))
+}
+
+#[cfg(windows)]
+fn linux_drive_path(input: &str) -> Option<String> {
+    let bytes = input.as_bytes();
+    (bytes.len() >= 2
+        && bytes[0] == b'/'
+        && bytes[1].is_ascii_alphabetic()
+        && (bytes.len() == 2 || bytes[2] == b'/'))
+        .then(|| {
+            format!(
+                "{}:{}",
+                input[1..2].to_ascii_uppercase(),
+                &input[2..].replace('/', "\\")
+            )
+        })
 }
 
 /// Removes `.` and resolves `..` without following symlinks.
@@ -634,6 +654,10 @@ mod tests {
     fn resolve() {
         let cur = Path::new(r"C:\Users\me");
         assert_eq!(resolve_input(cur, "D:"), Some(PathBuf::from(r"D:\")));
+        assert_eq!(
+            resolve_input(cur, "/c/own/code/spark233"),
+            Some(PathBuf::from(r"C:\own\code\spark233"))
+        );
         assert_eq!(
             resolve_input(cur, "..\\you"),
             Some(PathBuf::from(r"C:\Users\you"))

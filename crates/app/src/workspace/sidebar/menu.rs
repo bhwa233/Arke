@@ -404,12 +404,10 @@ impl Workspace {
                 SidebarAction::OpenBeside(place.clone()),
             ));
         }
-        if !arke_core::remote::is_remote(path) {
-            items.push(row(
-                t!("menu.open_new_window"),
-                SidebarAction::OpenInNewWindow(place.clone()),
-            ));
-        }
+        items.push(row(
+            t!("menu.open_new_window"),
+            SidebarAction::OpenInNewWindow(place.clone()),
+        ));
 
         // Favorites. "Add" and "Remove" take the same row, so it stays put either way.
         items.push(row(
