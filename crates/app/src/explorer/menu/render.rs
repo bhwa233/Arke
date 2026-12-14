@@ -497,65 +497,89 @@ impl Explorer {
         state: super::TagMenuState,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let swatch_size = theme::tag_swatch();
-        let hit_size = theme::tag_swatch_hit();
         let owner = menu.owner;
-        let dots = crate::tags::TagColor::ALL.into_iter().map(|color| {
-            let fill = color.color();
-            let all_on = state.all_has(color);
-            let partial = !all_on && state.some_has(color);
-            let label = crate::tags::TagStore::global_ref(cx)
-                .and_then(|s| {
-                    s.index()
-                        .def(color.key())
-                        .map(crate::tags::TagDef::display_name)
-                })
-                .unwrap_or_else(|| color.label());
-            div()
-                .id(("menu-tag", color.index()))
-                .debug_selector(move || format!("menu-tag-{}", color.key()))
-                .a11y_menu_item(SharedString::from(label.clone()), true, all_on, false)
-                .size(hit_size)
-                .flex_none()
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded(theme::R_FULL)
-                .cursor_pointer()
-                .when(all_on, |d| d.bg(theme::tag_wash(fill)))
-                .when(partial, |d| d.border_1().border_color(fill))
-                .hover(|s| s.bg(theme::wash_strong()))
-                .tooltip(crate::workspace::tooltip(label))
-                .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
-                    if *hovered {
-                        this.hover_row(level, usize::MAX, false, cx);
-                    }
-                }))
-                .on_click(crate::popup::listener_in(
-                    owner,
-                    cx,
-                    move |this, _: &ClickEvent, window, cx| {
-                        this.run_menu_command(MenuCommand::ToggleTag(color), window, cx);
-                    },
-                ))
-                .child(
-                    div()
-                        .size(swatch_size)
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .rounded(theme::R_FULL)
-                        .bg(fill)
-                        .when(all_on, |d| {
-                            d.child(
-                                svg()
-                                    .path(Icon::Check.path())
-                                    .size(theme::icon_sm())
-                                    .text_color(theme::on_tag(fill)),
-                            )
-                        }),
-                )
-        });
+        let items = crate::tags::TagColor::ALL
+            .into_iter()
+            .map(Some)
+            .chain([None])
+            .map(|color| {
+                let all_on = color.is_some_and(|c| state.all_has(c));
+                let dot = div()
+                    .size(theme::tag_swatch())
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(theme::R_FULL);
+                let (item, label, command, dot) = if let Some(color) = color {
+                    let fill = color.color();
+                    let label = crate::tags::TagStore::global_ref(cx)
+                        .and_then(|s| {
+                            s.index()
+                                .def(color.key())
+                                .map(crate::tags::TagDef::display_name)
+                        })
+                        .unwrap_or_else(|| color.label());
+                    let item = div()
+                        .id(("menu-tag", color.index()))
+                        .debug_selector(move || format!("menu-tag-{}", color.key()))
+                        .when(all_on, |d| d.bg(theme::tag_wash(fill)))
+                        .when(!all_on && state.some_has(color), |d| {
+                            d.border_1().border_color(fill)
+                        });
+                    let dot = dot.bg(fill).when(all_on, |d| {
+                        d.child(
+                            svg()
+                                .path(Icon::Check.path())
+                                .size(theme::icon_sm())
+                                .text_color(theme::on_tag(fill)),
+                        )
+                    });
+                    (item, label, MenuCommand::ToggleTag(color), dot)
+                } else {
+                    let item = div()
+                        .id("menu-tag-add")
+                        .debug_selector(|| "menu-tag-add".to_owned());
+                    let dot = dot
+                        .bg(theme::wash_strong())
+                        .border_1()
+                        .border_color(theme::line_strong())
+                        .child(
+                            svg()
+                                .path(Icon::Plus.path())
+                                .size(theme::icon_sm())
+                                .text_color(theme::text()),
+                        );
+                    (
+                        item,
+                        t!("tag.add_new").into_owned(),
+                        MenuCommand::OpenTagPopover,
+                        dot,
+                    )
+                };
+                item.a11y_menu_item(SharedString::from(label.clone()), true, all_on, false)
+                    .size(theme::tag_swatch_hit())
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(theme::R_FULL)
+                    .cursor_pointer()
+                    .hover(|s| s.bg(theme::wash_strong()))
+                    .tooltip(crate::workspace::tooltip(label))
+                    .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
+                        if *hovered {
+                            this.hover_row(level, usize::MAX, false, cx);
+                        }
+                    }))
+                    .on_click(crate::popup::listener_in(
+                        owner,
+                        cx,
+                        move |this, _: &ClickEvent, window, cx| {
+                            this.run_menu_command(command, window, cx);
+                        },
+                    ))
+                    .child(dot)
+            });
         div()
             .debug_selector(|| "menu-tags-row".to_owned())
             .mx(theme::s_4())
@@ -565,56 +589,7 @@ impl Explorer {
             .items_center()
             .justify_between()
             .gap(theme::s_4())
-            .children(dots)
-            .child(Self::add_tag_button(menu, level, cx))
-            .into_any_element()
-    }
-
-    fn add_tag_button(menu: &ContextMenu, level: usize, cx: &mut Context<Self>) -> AnyElement {
-        let owner = menu.owner;
-        let add_label: SharedString = t!("tag.add_new").into_owned().into();
-        div()
-            .id("menu-tag-add")
-            .debug_selector(|| "menu-tag-add".to_owned())
-            .a11y_menu_item(add_label.clone(), true, false, false)
-            .size(theme::tag_swatch_hit())
-            .flex_none()
-            .flex()
-            .items_center()
-            .justify_center()
-            .rounded(theme::R_FULL)
-            .cursor_pointer()
-            .hover(|s| s.bg(theme::wash_strong()))
-            .tooltip(crate::workspace::tooltip(add_label))
-            .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
-                if *hovered {
-                    this.hover_row(level, usize::MAX, false, cx);
-                }
-            }))
-            .on_click(crate::popup::listener_in(
-                owner,
-                cx,
-                move |this, _: &ClickEvent, window, cx| {
-                    this.run_menu_command(MenuCommand::OpenTagPopover, window, cx);
-                },
-            ))
-            .child(
-                div()
-                    .size(theme::tag_swatch())
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .rounded(theme::R_FULL)
-                    .bg(theme::wash_strong())
-                    .border_1()
-                    .border_color(theme::line_strong())
-                    .child(
-                        svg()
-                            .path(Icon::Plus.path())
-                            .size(theme::icon_sm())
-                            .text_color(theme::text()),
-                    ),
-            )
+            .children(items)
             .into_any_element()
     }
 
