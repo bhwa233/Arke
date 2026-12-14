@@ -592,7 +592,7 @@ pub(crate) fn real_path(path: &Path) -> Option<PathBuf> {
 
 /// `path` (on a share, see [`on_share`]) with every link resolved, `\\?\UNC\server\share\...`;
 /// a mapped drive comes out as the share it maps. `None` when it can't be reached.
-fn real_share_path(path: &Path) -> Option<PathBuf> {
+pub(super) fn real_share_path(path: &Path) -> Option<PathBuf> {
     std::fs::canonicalize(arke_core::path::verbatim(path))
         .ok()
         .filter(|real| {
@@ -605,7 +605,7 @@ fn real_share_path(path: &Path) -> Option<PathBuf> {
 /// its own handling, nor WebDAV (`\\server@SSL\...`, `DavWWWRoot`), which keeps no named streams
 /// and is left to the engine; a mapped WebDAV drive is told apart by that later
 /// ([`Target::find`]). Path text and the drive type only.
-fn on_share(path: &Path) -> bool {
+pub(super) fn on_share(path: &Path) -> bool {
     if !is_network_path(path, drive_type_of) || from_wsl(path) {
         return false;
     }

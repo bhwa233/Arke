@@ -6,8 +6,8 @@
 //! Everything else goes to the engine afterwards, exactly as before (`perform_tracked` in
 //! `windows/fileops.rs` merges the two and the undo). An item is renamed here when:
 //!
-//! - Source folder and destination are on local drive letters (fixed or removable; not network,
-//!   subst, shell namespace or server paths) of the same volume, compared with links resolved.
+//! - Source folder and destination resolve to the same local volume or SMB share. The server
+//!   decides whether a rename is possible across mount points within a share.
 //! - The item is not a link: no symlink, junction, cloud placeholder or other reparse point, which
 //!   the engine knows how to treat.
 //! - Nothing in the destination has the item's name (either case, either its 8.3 or its long
@@ -109,14 +109,25 @@ fn volume_key(root: &Path) -> String {
     key(root)
 }
 
-/// `folder` with links resolved and its volume, when it is on a local drive letter.
+/// Resolve mapped letters and direct UNC paths to the same server/share identity.
 fn place(folder: &Path) -> Option<(PathBuf, String)> {
-    use crate::windows::fast_copy::{local_letter, real_path, volume_root};
-    if !local_letter(folder) {
+    use crate::windows::fast_copy::{
+        local_letter, on_share, real_path, real_share_path, volume_root,
+    };
+    if local_letter(folder) {
+        let real = real_path(folder)?;
+        let volume = volume_key(&volume_root(&real)?);
+        return Some((real, volume));
+    }
+    if !on_share(folder) {
         return None;
     }
-    let real = real_path(folder)?;
-    let volume = volume_key(&volume_root(&real)?);
+    let real = real_share_path(folder)?;
+    // A mapped drive can hide a WebDAV or WSL target.
+    if !on_share(&real) {
+        return None;
+    }
+    let volume = volume_key(Path::new(real.components().next()?.as_os_str()));
     Some((real, volume))
 }
 
@@ -142,6 +153,23 @@ pub(crate) fn rename(sources: &[PathBuf], dest: &Path, progress: &OpProgress) ->
         return out;
     };
     let mut parents: HashMap<PathBuf, Option<(PathBuf, String)>> = HashMap::new();
+    // Mixed drive letters and UNC names can hide duplicate or nested sources.
+    if sources.len() > 1 && crate::windows::fast_copy::on_share(&target.real) {
+        let resolved: Vec<_> = sources
+            .iter()
+            .filter_map(|source| {
+                let parent = parents
+                    .entry(source.parent()?.to_path_buf())
+                    .or_insert_with_key(|path| place(path))
+                    .as_ref()?;
+                Some(parent.0.join(source.file_name()?))
+            })
+            .collect();
+        if nested(&resolved) {
+            out.rest = sources.to_vec();
+            return out;
+        }
+    }
     let mut names = HashSet::new();
     let mut renamed = Vec::new();
     for source in sources {
@@ -314,6 +342,41 @@ mod tests {
         let progress = OpProgress::default();
         let moved = rename(sources, dest, &progress);
         (moved, progress)
+    }
+
+    #[test]
+    #[ignore = "set ARKE_TEST_SHARE to a writable mapped drive folder"]
+    fn mapped_share_moves_to_unc_and_back_without_copying() {
+        let root = PathBuf::from(std::env::var_os("ARKE_TEST_SHARE").unwrap());
+        let scratch = tempfile::tempdir_in(root).unwrap();
+        let mapped = scratch.path();
+        let unc = arke_core::path::unverbatim(&place(mapped).unwrap().0);
+        assert!(crate::windows::fast_copy::on_share(&unc));
+        let dest = unc.join("dest");
+        fs::create_dir(&dest).unwrap();
+        let file = mapped.join("test.bin");
+        let moved = dest.join("test.bin");
+        fs::write(&file, b"source").unwrap();
+        fs::write(&moved, b"existing").unwrap();
+        let (conflict, _) = run(std::slice::from_ref(&file), &dest);
+        assert_eq!(conflict.rest, std::slice::from_ref(&file));
+        assert_eq!(fs::read(&moved).unwrap(), b"existing");
+        fs::remove_file(&moved).unwrap();
+        let (forward, progress) = run(std::slice::from_ref(&file), &dest);
+        assert!(forward.rest.is_empty());
+        assert_eq!(forward.put_back[0].parent, mapped);
+        assert_eq!(forward.put_back[0].now, moved.to_string_lossy());
+        assert_eq!(progress.bytes.load(Ordering::Relaxed), 0);
+        assert!(!file.exists());
+        let (back, _) = run(&[moved], mapped);
+        assert_eq!(back.put_back.len(), 1);
+        assert_eq!(fs::read(file).unwrap(), b"source");
+        let folder = mapped.join("dest");
+        let inner = dest.join("inner");
+        fs::create_dir(&inner).unwrap();
+        let (nested, _) = run(&[folder, inner], &unc);
+        assert_eq!(nested.rest.len(), 2);
+        scratch.close().unwrap();
     }
 
     #[test]
