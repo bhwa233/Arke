@@ -835,7 +835,7 @@ impl Workspace {
         self.open_group(source, direction, path, window, cx);
     }
 
-    pub(super) fn move_group_tab(
+    pub(crate) fn move_group_tab(
         &mut self,
         index: usize,
         direction: Direction,
@@ -1092,6 +1092,7 @@ impl Workspace {
                     self.last_viewport_width,
                     width,
                     0.5,
+                    [minimum / 2.; 2],
                     [minimum / 2.; 2],
                     crate::prefs::preview_width(),
                 )

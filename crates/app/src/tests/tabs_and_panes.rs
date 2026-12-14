@@ -220,6 +220,57 @@ fn moving_files_with_three_groups_requires_a_destination(cx: &mut TestAppContext
         if sources == &[PathBuf::from(r"C:\source\selected.txt")] && dest == Path::new(r"C:\target")));
 }
 
+/// A pane whose folder Arke deletes from the other side of a split goes up to the nearest folder
+/// still there, as File Explorer does, instead of keeping a list that can't change any more.
+#[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
+fn a_pane_whose_folder_is_deleted_goes_up(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    fs.insert_dir(r"C:\t", vec![dir("a"), file("x.txt", 1)]);
+    fs.insert_dir(r"C:\t\a", vec![dir("b")]);
+    fs.insert_many(r"C:\t\a\b", 1);
+    let (ws, cx) = setup_workspace(cx, Arc::clone(&fs), r"C:\t");
+    let first = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &first, "load", loaded(r"C:\t"));
+    ws.update_in(cx, |ws, window, cx| {
+        ws.split(0, PathBuf::from(r"C:\t\a\b"), window, cx);
+    });
+    cx.run_until_parked();
+    let second = ws.update(cx, |ws, _| ws.pane_views()[1].clone());
+    wait_until(cx, &second, "the other side", loaded(r"C:\t\a\b"));
+
+    // The left side deletes "a", which holds the folder the right side shows.
+    fs.remove_dir(Path::new(r"C:\t\a"));
+    first.update(cx, |_, cx| {
+        cx.emit(ExplorerEvent::PathsGone(vec![PathBuf::from(r"C:\t\a")]));
+    });
+    wait_until(cx, &second, "up to C:\\t", loaded(r"C:\t"));
+    ws.update(cx, |ws, _| {
+        assert_eq!(ws.pane_views().len(), 2, "still split");
+    });
+    assert_eq!(
+        second.update(cx, |v, _| v.error.clone()),
+        None,
+        "no error left"
+    );
+}
+
+/// The folder shown is deleted by another program: its watcher says so, the list is read again,
+/// and the pane goes up to the nearest folder still there.
+#[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
+fn a_folder_deleted_by_another_program_is_left(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    fs.insert_dir(r"C:\t", vec![dir("a")]);
+    fs.insert_dir(r"C:\t\a", vec![dir("b")]);
+    fs.insert_many(r"C:\t\a\b", 1);
+    let (view, cx) = setup(cx, Arc::clone(&fs), Arc::default(), r"C:\t\a\b");
+    wait_until(cx, &view, "load", loaded(r"C:\t\a\b"));
+    fs.remove_dir(Path::new(r"C:\t\a"));
+    fs.emit(Path::new(r"C:\t\a\b"), &arke_core::fs::WatchEvent::Rescan);
+    wait_until(cx, &view, "up to C:\\t", loaded(r"C:\t"));
+}
+
 #[gpui::test]
 fn split_panes_copy_to_the_other_side_and_switch_with_tab(cx: &mut TestAppContext) {
     let fs = FakeFs::new();

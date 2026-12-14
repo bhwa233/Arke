@@ -10,6 +10,7 @@ menu.open_in_other_pane:
   ru: "Открыть на другой панели"
   fr: "Ouvrir dans l’autre volet"
   ko: "다른 창에서 열기"
+  th: "เปิดในบานหน้าต่างอื่น"
 menu.open_containing_folder:
   en: Open containing folder
   zh-TW: 開啟所在位置
@@ -21,6 +22,7 @@ menu.open_containing_folder:
   ru: "Открыть содержащую папку"
   fr: "Ouvrir le dossier contenant"
   ko: "포함된 폴더 열기"
+  th: "เปิดโฟลเดอร์ที่เก็บไฟล์"
 sidebar.split_right:
   en: Split right
   zh-TW: 向右分割
@@ -32,6 +34,7 @@ sidebar.split_right:
   ru: "Разделить вправо"
   fr: "Diviser à droite"
   ko: "오른쪽으로 분할"
+  th: "แบ่งไปทางขวา"
 groups.title:
   en: Group %{n}
   zh-TW: 第 %{n} 組
@@ -43,6 +46,7 @@ groups.title:
   ru: "Группа %{n}"
   fr: "Groupe %{n}"
   ko: "그룹 %{n}"
+  th: "กลุ่ม %{n}"
 groups.split_left:
   en: Split left
   zh-TW: 向左分割
@@ -54,6 +58,7 @@ groups.split_left:
   ru: "Разделить влево"
   fr: "Diviser à gauche"
   ko: "왼쪽으로 분할"
+  th: "แบ่งไปทางซ้าย"
 groups.split_up:
   en: Split up
   zh-TW: 向上分割
@@ -65,6 +70,7 @@ groups.split_up:
   ru: "Разделить вверх"
   fr: "Diviser vers le haut"
   ko: "위로 분할"
+  th: "แบ่งขึ้นด้านบน"
 groups.split_down:
   en: Split down
   zh-TW: 向下分割
@@ -76,6 +82,7 @@ groups.split_down:
   ru: "Разделить вниз"
   fr: "Diviser vers le bas"
   ko: "아래로 분할"
+  th: "แบ่งลงด้านล่าง"
 groups.move_left:
   en: Move left
   zh-TW: 向左移動
@@ -87,6 +94,7 @@ groups.move_left:
   ru: "Переместить влево"
   fr: "Déplacer à gauche"
   ko: "왼쪽으로 이동"
+  th: "ย้ายไปทางซ้าย"
 groups.move_right:
   en: Move right
   zh-TW: 向右移動
@@ -98,6 +106,7 @@ groups.move_right:
   ru: "Переместить вправо"
   fr: "Déplacer à droite"
   ko: "오른쪽으로 이동"
+  th: "ย้ายไปทางขวา"
 groups.move_up:
   en: Move up
   zh-TW: 向上移動
@@ -109,6 +118,7 @@ groups.move_up:
   ru: "Переместить вверх"
   fr: "Déplacer vers le haut"
   ko: "위로 이동"
+  th: "ย้ายขึ้น"
 groups.move_down:
   en: Move down
   zh-TW: 向下移動
@@ -120,6 +130,7 @@ groups.move_down:
   ru: "Переместить вниз"
   fr: "Déplacer vers le bas"
   ko: "아래로 이동"
+  th: "ย้ายลง"
 groups.open_left:
   en: Open in left pane
   zh-TW: 在左側窗格開啟
@@ -131,6 +142,7 @@ groups.open_left:
   ru: "Открыть на левой панели"
   fr: "Ouvrir dans le volet gauche"
   ko: "왼쪽 창에서 열기"
+  th: "เปิดในบานหน้าต่างด้านซ้าย"
 groups.open_right:
   en: Open in right pane
   zh-TW: 在右側窗格開啟
@@ -142,6 +154,7 @@ groups.open_right:
   ru: "Открыть на правой панели"
   fr: "Ouvrir dans le volet droit"
   ko: "오른쪽 창에서 열기"
+  th: "เปิดในบานหน้าต่างด้านขวา"
 groups.open_up:
   en: Open in upper pane
   zh-TW: 在上方窗格開啟
@@ -153,6 +166,7 @@ groups.open_up:
   ru: "Открыть на верхней панели"
   fr: "Ouvrir dans le volet supérieur"
   ko: "위쪽 창에서 열기"
+  th: "เปิดในบานหน้าต่างด้านบน"
 groups.open_down:
   en: Open in lower pane
   zh-TW: 在下方窗格開啟
@@ -164,6 +178,7 @@ groups.open_down:
   ru: "Открыть на нижней панели"
   fr: "Ouvrir dans le volet inférieur"
   ko: "아래쪽 창에서 열기"
+  th: "เปิดในบานหน้าต่างด้านล่าง"
 groups.move_pane_window:
   en: Move pane to new window
   zh-TW: 將窗格移到新視窗
@@ -175,6 +190,7 @@ groups.move_pane_window:
   ru: "Переместить панель в новое окно"
   fr: "Déplacer le volet vers une nouvelle fenêtre"
   ko: "새 창으로 패널 이동"
+  th: "ย้ายบานหน้าต่างไปยังหน้าต่างใหม่"
 groups.split_move:
   en: Split and move
   zh-TW: 分割與移動
@@ -186,6 +202,7 @@ groups.split_move:
   ru: "Разделить и переместить"
   fr: "Diviser et déplacer"
   ko: "분할 및 이동"
+  th: "แบ่งและย้าย"
 groups.copy_to:
   en: Copy to group…
   zh-TW: 複製到群組…
@@ -197,6 +214,7 @@ groups.copy_to:
   ru: "Копировать в группу…"
   fr: "Copier vers le groupe…"
   ko: "그룹으로 복사…"
+  th: "คัดลอกไปยังกลุ่ม…"
 groups.move_to:
   en: Move to group…
   zh-TW: 移到群組…
@@ -208,6 +226,7 @@ groups.move_to:
   ru: "Переместить в группу…"
   fr: "Déplacer vers le groupe…"
   ko: "그룹으로 이동…"
+  th: "ย้ายไปยังกลุ่ม…"
 groups.copy_to_path:
   en: "Copy to %{path}"
   zh-TW: "複製到 %{path}"
@@ -219,6 +238,7 @@ groups.copy_to_path:
   ru: "Копировать в %{path}"
   fr: "Copier vers %{path}"
   ko: "%{path}에 복사"
+  th: "คัดลอกไปยัง %{path}"
 groups.move_to_path:
   en: "Move to %{path}"
   zh-TW: "移到 %{path}"
@@ -230,6 +250,7 @@ groups.move_to_path:
   ru: "Переместить в %{path}"
   fr: "Déplacer vers %{path}"
   ko: "%{path}에 이동"
+  th: "ย้ายไปยัง %{path}"
 groups.move_window:
   en: Move group to new window
   zh-TW: 將群組移到新視窗
@@ -241,6 +262,7 @@ groups.move_window:
   ru: "Переместить группу в новое окно"
   fr: "Déplacer le groupe vers une nouvelle fenêtre"
   ko: "그룹을 새 창으로 이동"
+  th: "ย้ายกลุ่มไปยังหน้าต่างใหม่"
 groups.copy_window:
   en: Copy group to new window
   zh-TW: 將群組複製到新視窗
@@ -252,6 +274,7 @@ groups.copy_window:
   ru: "Копировать группу в новое окно"
   fr: "Copier le groupe vers une nouvelle fenêtre"
   ko: "그룹을 새 창으로 복사"
+  th: "คัดลอกกลุ่มไปยังหน้าต่างใหม่"
 groups.close:
   en: Close group
   zh-TW: 關閉群組
@@ -263,6 +286,7 @@ groups.close:
   ru: "Закрыть группу"
   fr: "Fermer le groupe"
   ko: "그룹 닫기"
+  th: "ปิดกลุ่ม"
 sidebar.move_tab_to_new_window:
   en: Move tab to new window
   zh-TW: 將分頁移到新視窗
@@ -274,6 +298,7 @@ sidebar.move_tab_to_new_window:
   ru: "Переместить вкладку в новое окно"
   fr: "Déplacer l’onglet vers une nouvelle fenêtre"
   ko: "탭을 새 창으로 이동"
+  th: "ย้ายแท็บไปยังหน้าต่างใหม่"
 sidebar.copy_tab_to_new_window:
   en: Copy tab to new window
   zh-TW: 將分頁複製到新視窗
@@ -285,6 +310,7 @@ sidebar.copy_tab_to_new_window:
   ru: "Копировать вкладку в новое окно"
   fr: "Copier l’onglet vers une nouvelle fenêtre"
   ko: "탭을 새 창으로 복사"
+  th: "คัดลอกแท็บไปยังหน้าต่างใหม่"
 workspaces.new:
   en: New workspace…
   zh-TW: 新增工作區…
@@ -296,6 +322,7 @@ workspaces.new:
   ru: "Новое рабочее пространство…"
   fr: "Nouvel espace de travail…"
   ko: "새 작업 공간…"
+  th: "พื้นที่ทำงานใหม่…"
 access.open_beside:
   en: "I"
   zh-TW: "I"
@@ -307,6 +334,7 @@ access.open_beside:
   ru: "I"
   fr: "I"
   ko: "I"
+  th: "I"
 access.split_right:
   en: "S"
   zh-TW: "S"
@@ -318,6 +346,7 @@ access.split_right:
   ru: "S"
   fr: "S"
   ko: "S"
+  th: "S"
 access.split_move:
   en: "J"
   zh-TW: "Q"
@@ -329,6 +358,7 @@ access.split_move:
   ru: "Q"
   fr: "Q"
   ko: "Q"
+  th: "J"
 access.move_tab_window:
   en: "K"
   zh-TW: "K"
@@ -340,6 +370,7 @@ access.move_tab_window:
   ru: "W"
   fr: "W"
   ko: "K"
+  th: "K"
 access.copy_tab_window:
   en: "N"
   zh-TW: "N"
@@ -351,6 +382,7 @@ access.copy_tab_window:
   ru: "N"
   fr: "N"
   ko: "N"
+  th: "N"
 access.close_group:
   en: "G"
   zh-TW: "G"
@@ -362,6 +394,7 @@ access.close_group:
   ru: "G"
   fr: "G"
   ko: "G"
+  th: "G"
 tag.title:
   en: "Tags"
   zh-TW: "標籤"
@@ -373,6 +406,7 @@ tag.title:
   ru: "Метки"
   fr: "Étiquettes"
   ko: "태그"
+  th: "แท็ก"
 tag.all_tags:
   en: "All tags"
   zh-TW: "所有標籤"
@@ -384,6 +418,7 @@ tag.all_tags:
   ru: "Все метки"
   fr: "Toutes les étiquettes"
   ko: "모든 태그"
+  th: "แท็กทั้งหมด"
 tag.red:
   en: "Red"
   zh-TW: "紅色"
@@ -395,6 +430,7 @@ tag.red:
   ru: "Красный"
   fr: "Rouge"
   ko: "빨강"
+  th: "แดง"
 tag.orange:
   en: "Orange"
   zh-TW: "橘色"
@@ -406,6 +442,7 @@ tag.orange:
   ru: "Оранжевый"
   fr: "Orange"
   ko: "주황"
+  th: "ส้ม"
 tag.yellow:
   en: "Yellow"
   zh-TW: "黃色"
@@ -417,6 +454,7 @@ tag.yellow:
   ru: "Жёлтый"
   fr: "Jaune"
   ko: "노랑"
+  th: "เหลือง"
 tag.green:
   en: "Green"
   zh-TW: "綠色"
@@ -428,6 +466,7 @@ tag.green:
   ru: "Зелёный"
   fr: "Vert"
   ko: "초록"
+  th: "เขียว"
 tag.blue:
   en: "Blue"
   zh-TW: "藍色"
@@ -439,6 +478,7 @@ tag.blue:
   ru: "Синий"
   fr: "Bleu"
   ko: "파랑"
+  th: "น้ำเงิน"
 tag.purple:
   en: "Purple"
   zh-TW: "紫色"
@@ -450,6 +490,7 @@ tag.purple:
   ru: "Фиолетовый"
   fr: "Violet"
   ko: "보라"
+  th: "ม่วง"
 tag.gray:
   en: "Gray"
   zh-TW: "灰色"
@@ -461,6 +502,7 @@ tag.gray:
   ru: "Серый"
   fr: "Gris"
   ko: "회색"
+  th: "เทา"
 tag.clear_all:
   en: "Remove all tags"
   zh-TW: "清除所有標籤"
@@ -472,6 +514,7 @@ tag.clear_all:
   ru: "Удалить все метки"
   fr: "Retirer toutes les étiquettes"
   ko: "모든 태그 제거"
+  th: "เอาแท็กทั้งหมดออก"
 tag.clear_color:
   en: "Remove all \"%{color}\" tags"
   zh-TW: "清除所有「%{color}」標籤"
@@ -483,6 +526,7 @@ tag.clear_color:
   ru: "Удалить все метки «%{color}»"
   fr: "Retirer toutes les étiquettes « %{color} »"
   ko: "모든 %{color} 태그 제거"
+  th: "เอาแท็ก \"%{color}\" ทั้งหมดออก"
 tag.remove_color:
   en: "Remove \"%{color}\" tag"
   zh-TW: "移除「%{color}」標籤"
@@ -494,6 +538,7 @@ tag.remove_color:
   ru: "Удалить метку «%{color}»"
   fr: "Retirer l’étiquette « %{color} »"
   ko: "%{color} 태그 제거"
+  th: "เอาแท็ก \"%{color}\" ออก"
 tag.empty:
   en: "No tagged items yet"
   zh-TW: "尚未標記任何項目"
@@ -505,6 +550,7 @@ tag.empty:
   ru: "Нет помеченных элементов"
   fr: "Aucun élément étiqueté"
   ko: "태그가 있는 항목이 없습니다"
+  th: "ยังไม่มีรายการที่ติดแท็ก"
 tag.empty_color:
   en: "No items tagged \"%{color}\""
   zh-TW: "沒有標記為「%{color}」的項目"
@@ -516,6 +562,7 @@ tag.empty_color:
   ru: "Нет элементов с меткой «%{color}»"
   fr: "Aucun élément étiqueté « %{color} »"
   ko: "%{color} 태그가 있는 항목이 없습니다"
+  th: "ไม่มีรายการที่ติดแท็ก \"%{color}\""
 tag.empty_hint:
   en: "Right-click any file or folder and pick a color dot to tag it."
   zh-TW: "在任何檔案或資料夾上按右鍵，點選色點即可加上標籤。"
@@ -527,6 +574,7 @@ tag.empty_hint:
   ru: "Щёлкните файл или папку правой кнопкой и выберите цветную точку."
   fr: "Faites un clic droit sur un fichier ou dossier et choisissez une pastille de couleur."
   ko: "파일이나 폴더를 마우스 오른쪽 버튼으로 클릭하고 색 점을 선택하세요."
+  th: "คลิกขวาที่ไฟล์หรือโฟลเดอร์แล้วเลือกจุดสีเพื่อติดแท็ก"
 tag.no_matches:
   en: "No matching tagged items"
   zh-TW: "找不到符合條件的標籤項目"
@@ -538,6 +586,7 @@ tag.no_matches:
   ru: "Нет подходящих элементов с метками"
   fr: "Aucun élément étiqueté correspondant"
   ko: "일치하는 태그 항목이 없습니다"
+  th: "ไม่พบรายการที่ติดแท็กที่ตรงกัน"
 tag.search_placeholder:
   en: "Filter tagged items"
   zh-TW: "篩選標籤項目"
@@ -549,6 +598,7 @@ tag.search_placeholder:
   ru: "Фильтр по меткам"
   fr: "Filtrer les éléments étiquetés"
   ko: "태그가 있는 항목 필터링"
+  th: "กรองรายการที่ติดแท็ก"
 tag.cyan:
   en: "Cyan"
   zh-TW: "青色"
@@ -560,6 +610,7 @@ tag.cyan:
   ru: "Голубой"
   fr: "Cyan"
   ko: "청록"
+  th: "ฟ้าอมเขียว"
 tag.add_new:
   en: "Add new tag"
   zh-TW: "新增標籤"
@@ -571,6 +622,7 @@ tag.add_new:
   ru: "Добавить метку"
   fr: "Ajouter une étiquette"
   ko: "새 태그 추가"
+  th: "เพิ่มแท็กใหม่"
 tag.search_or_create:
   en: "Search or create a tag"
   zh-TW: "搜尋或建立標籤"
@@ -582,6 +634,7 @@ tag.search_or_create:
   ru: "Найти или создать метку"
   fr: "Rechercher ou créer une étiquette"
   ko: "태그 검색 또는 만들기"
+  th: "ค้นหาหรือสร้างแท็ก"
 tag.create_named:
   en: "Create new tag \"%{name}\""
   zh-TW: "建立新標籤「%{name}」"
@@ -593,6 +646,7 @@ tag.create_named:
   ru: "Создать метку «%{name}»"
   fr: "Créer l’étiquette « %{name} »"
   ko: "%{name} 태그 만들기"
+  th: "สร้างแท็กใหม่ \"%{name}\""
 tag.delete_tag:
   en: "Delete tag"
   zh-TW: "刪除標籤"
@@ -604,3 +658,4 @@ tag.delete_tag:
   ru: "Удалить метку"
   fr: "Supprimer l’étiquette"
   ko: "태그 삭제"
+  th: "ลบแท็ก"

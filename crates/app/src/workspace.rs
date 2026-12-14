@@ -6,7 +6,7 @@
 //! A tab has one or two panes (dual pane, like Arc's split tabs). Each pane is an independent `Explorer`
 //! with its own directory service, history and filter. Only the active tab renders; background tabs keep watching.
 //!
-//! Ctrl+T opens the location palette (`palette.rs`): Enter opens a new tab, Shift+Enter opens a split.
+//! Ctrl+T opens the location palette (`palette.rs`): Enter opens a new tab.
 
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -33,6 +33,7 @@ mod drag_watch;
 mod edit_layout;
 mod events;
 mod follow_rename;
+mod grain;
 pub(crate) mod groups;
 mod home_page;
 mod look;
@@ -343,6 +344,9 @@ enum Startup {
 pub(crate) struct Dividers {
     /// Dragging the sidebar edge: the live width is kept in the theme and saved on release.
     pub(crate) sidebar: bool,
+    /// The sidebar's dragged width (at 100%, 0 for the default) when the drag of its edge began:
+    /// a drag that collapses it keeps that width for when it expands again (#772).
+    sidebar_from: f32,
     /// Dragging the divider between the panes.
     panes: bool,
 }
@@ -401,6 +405,8 @@ pub(crate) struct Workspace {
     /// The window's small menu while open: a place's or heading's in the sidebar, a tab's, or the
     /// back or forward history. Drawn in a window of its own, which finds it here (`popup.rs`).
     menu: Option<sidebar::SidebarMenu>,
+    /// The submenu open beside one of its rows.
+    sub_menu: Option<sidebar::SubMenu>,
     /// Where the keyboard was when that menu took it, given back once it closes (#795), and the
     /// menu's own focus, which the keyboard may still be on then.
     menu_return: Option<(gpui::FocusHandle, gpui::FocusHandle)>,
@@ -432,6 +438,8 @@ pub(crate) struct Workspace {
     tag_popover: Option<tags_page::TagPopoverHost>,
     /// What this window does once settings load.
     startup: Startup,
+    /// Opened at the default place, before the settings were read: they say where it goes.
+    opened_before_settings: bool,
     /// Opened on a folder asked for (on the command line, by another program): a first run's
     /// welcome page opens in a tab beside it instead of over it.
     opened_on_folder: bool,
@@ -573,7 +581,7 @@ impl Workspace {
                     if this.step_transfer_menu(key, window, cx) {
                         return true;
                     }
-                    if own_key && this.menu_has_keys(window) {
+                    if own_key && this.menu_has_keys(window, cx) {
                         return false;
                     }
                     if this.menu.take().is_some() {
@@ -668,6 +676,7 @@ impl Workspace {
             active: 0,
             sidebar,
             menu: None,
+            sub_menu: None,
             menu_return: None,
             split_cue: (None, crate::motion::Cue::default()),
             dropdown_window: Rc::default(),
@@ -683,6 +692,7 @@ impl Workspace {
             } else {
                 Startup::Done
             },
+            opened_before_settings: bench.is_none() && !store.read(cx).loaded,
             opened_on_folder: false,
             dividers: Dividers::default(),
             title_layout: crate::explorer::TitleLayout::default(),

@@ -480,13 +480,12 @@ fn context_menu_items_selection_and_keyboard(cx: &mut TestAppContext) {
     assert_eq!(labels.first(), Some(&format!("{} ›", t!("menu.new"))));
     cx.simulate_keystrokes("escape");
 
-    // Keyboard: Shift+F10 opens the menu; Down x6 then Enter runs the sixth enabled item (after
-    // "Add to shelf"). Cut, copy, rename and delete are in the icon row, and the keyboard uses
-    // their shortcuts.
+    // Navigate by label because the available rows depend on the selection.
     *shell.clipboard_text.lock() = None;
     cx.simulate_keystrokes("home down shift-f10");
     assert!(menu_labels(&view, cx).is_some());
-    cx.simulate_keystrokes("down down down down down down enter");
+    super::popup_menus::highlight_row(cx, &t!("menu.copy_path"));
+    cx.simulate_keystrokes("enter");
     wait_shell("copy path", || shell.clipboard_text.lock().is_some());
     assert_eq!(
         shell.clipboard_text.lock().as_deref(),
