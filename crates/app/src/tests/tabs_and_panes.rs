@@ -112,10 +112,10 @@ fn ctrl_t_opens_typed_paths_and_recent_folders(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_folders_menu_opens_it_beside_the_pane_it_was_clicked_in(cx: &mut TestAppContext) {
     let fs = FakeFs::new();
-    fs.insert_dir(r"C:\t", vec![dir("one")]);
-    fs.insert_dir(r"C:\t\one", vec![dir("two")]);
-    fs.insert_many(r"C:\t\one\two", 1);
-    let (ws, cx) = setup_workspace(cx, fs, r"C:\t");
+    fs.insert_dir(fixture_path!("t"), vec![dir("one")]);
+    fs.insert_dir(fixture_path!("t", "one"), vec![dir("two")]);
+    fs.insert_many(fixture_path!("t", "one", "two"), 1);
+    let (ws, cx) = setup_workspace(cx, fs, fixture_path!("t"));
     cx.simulate_resize(gpui::size(gpui::px(1500.), gpui::px(900.)));
     cx.update(|_, cx| {
         crate::settings::SettingsStore::global(cx).update(cx, |store, cx| {
@@ -126,12 +126,17 @@ fn a_folders_menu_opens_it_beside_the_pane_it_was_clicked_in(cx: &mut TestAppCon
         });
     });
     let left = ws.update(cx, |ws, _| ws.active_view().clone());
-    wait_until(cx, &left, "left folder", loaded(r"C:\t"));
+    wait_until(cx, &left, "left folder", loaded(fixture_path!("t")));
 
     right_click(&left, cx, Some(0));
     run_command(&left, cx, MenuCommand::OpenBeside);
     let right = ws.update(cx, |ws, _| ws.active_view().clone());
-    wait_until(cx, &right, "split folder", loaded(r"C:\t\one"));
+    wait_until(
+        cx,
+        &right,
+        "split folder",
+        loaded(fixture_path!("t", "one")),
+    );
     left.update(cx, |_, cx| {
         cx.emit(ExplorerEvent::SplitGroup { down: true });
     });
@@ -179,23 +184,25 @@ fn a_folders_menu_opens_it_beside_the_pane_it_was_clicked_in(cx: &mut TestAppCon
 #[gpui::test]
 fn moving_files_with_three_groups_requires_a_destination(cx: &mut TestAppContext) {
     let fs = FakeFs::new();
-    fs.insert_dir(r"C:\source", vec![file("selected.txt", 1)]);
-    fs.insert_many(r"C:\target", 1);
+    fs.insert_dir(fixture_path!("source"), vec![file("selected.txt", 1)]);
+    fs.insert_many(fixture_path!("target"), 1);
     let shell = Arc::new(FakeShell::default());
-    let (ws, cx) = setup_workspace_with(cx, fs, Arc::clone(&shell), r"C:\source");
+    let (ws, cx) = setup_workspace_with(cx, fs, Arc::clone(&shell), fixture_path!("source"));
     cx.simulate_resize(gpui::size(gpui::px(1500.), gpui::px(900.)));
     let source = ws.update(cx, |ws, _| ws.active_view().clone());
-    wait_until(cx, &source, "source", loaded(r"C:\source"));
+    wait_until(cx, &source, "source", loaded(fixture_path!("source")));
     source.update(cx, |_, cx| {
-        cx.emit(ExplorerEvent::OpenBeside(PathBuf::from(r"C:\target")));
+        cx.emit(ExplorerEvent::OpenBeside(PathBuf::from(fixture_path!(
+            "target"
+        ))));
     });
     let target = ws.update(cx, |ws, _| ws.active_view().clone());
-    wait_until(cx, &target, "target", loaded(r"C:\target"));
+    wait_until(cx, &target, "target", loaded(fixture_path!("target")));
     source.update(cx, |_, cx| {
         cx.emit(ExplorerEvent::SplitGroup { down: true });
     });
     let lower = ws.update(cx, |ws, _| ws.active_view().clone());
-    wait_until(cx, &lower, "lower group", loaded(r"C:\source"));
+    wait_until(cx, &lower, "lower group", loaded(fixture_path!("source")));
     ws.update_in(cx, |ws, window, cx| ws.activate(0, window, cx));
     source.update(cx, |view, cx| view.select_index(0, cx));
     cx.run_until_parked();
@@ -203,7 +210,7 @@ fn moving_files_with_three_groups_requires_a_destination(cx: &mut TestAppContext
     cx.simulate_keystrokes("alt-m");
     cx.run_until_parked();
     assert!(shell.ops().is_empty());
-    let label = t!("groups.move_to_path", path = r"C:\target").into_owned();
+    let label = t!("groups.move_to_path", path = fixture_path!("target")).into_owned();
     let menu = ws
         .update(cx, |ws, _| ws.menu_labels())
         .expect("destination menu");
@@ -217,7 +224,7 @@ fn moving_files_with_three_groups_requires_a_destination(cx: &mut TestAppContext
     cx.simulate_keystrokes("enter");
     wait_shell("move", || !shell.ops().is_empty());
     assert!(matches!(&shell.ops()[0], FileOp::Move { sources, dest }
-        if sources == &[PathBuf::from(r"C:\source\selected.txt")] && dest == Path::new(r"C:\target")));
+        if sources == &[PathBuf::from(fixture_path!("source", "selected.txt"))] && dest == Path::new(fixture_path!("target"))));
 }
 
 /// A pane whose folder Arke deletes from the other side of a split goes up to the nearest folder
@@ -549,12 +556,12 @@ fn folder_menu_splits_opens_in_neighbor_and_nests_peer_transfer(cx: &mut TestApp
     use crate::workspace::groups::Direction;
 
     let fs = FakeFs::new();
-    fs.insert_dir(r"C:\root", vec![dir("other"), dir("sub")]);
-    fs.insert_dir(r"C:\root\other", vec![file("o.txt", 1)]);
-    fs.insert_dir(r"C:\root\sub", vec![file("s.txt", 1)]);
-    let (ws, cx) = setup_workspace(cx, fs, r"C:\root");
+    fs.insert_dir(fixture_path!("root"), vec![dir("other"), dir("sub")]);
+    fs.insert_dir(fixture_path!("root", "other"), vec![file("o.txt", 1)]);
+    fs.insert_dir(fixture_path!("root", "sub"), vec![file("s.txt", 1)]);
+    let (ws, cx) = setup_workspace(cx, fs, fixture_path!("root"));
     let left = ws.update(cx, |ws, _| ws.active_view().clone());
-    wait_until(cx, &left, "load root", loaded(r"C:\root"));
+    wait_until(cx, &left, "load root", loaded(fixture_path!("root")));
 
     right_click(&left, cx, Some(1));
     let split_sub = format!("{} ›", t!("groups.split_move"));
@@ -563,7 +570,7 @@ fn folder_menu_splits_opens_in_neighbor_and_nests_peer_transfer(cx: &mut TestApp
     run_command(&left, cx, MenuCommand::OpenFolderSplit(Direction::Right));
     cx.run_until_parked();
     let right = ws.update(cx, |ws, _| ws.active_view().clone());
-    wait_until(cx, &right, "load sub", loaded(r"C:\root\sub"));
+    wait_until(cx, &right, "load sub", loaded(fixture_path!("root", "sub")));
     let group_count = |cx: &mut VisualTestContext| {
         ws.update(cx, |ws, cx| {
             ws.session_snapshot(cx).groups.expect("split").groups.len()
@@ -585,7 +592,12 @@ fn folder_menu_splits_opens_in_neighbor_and_nests_peer_transfer(cx: &mut TestApp
     run_command(&left, cx, MenuCommand::OpenFolderInPane(Direction::Right));
     cx.run_until_parked();
     let opened = ws.update(cx, |ws, _| ws.active_view().clone());
-    wait_until(cx, &opened, "load other", loaded(r"C:\root\other"));
+    wait_until(
+        cx,
+        &opened,
+        "load other",
+        loaded(fixture_path!("root", "other")),
+    );
     assert_eq!(
         group_count(cx),
         2,

@@ -12,7 +12,7 @@ use crate::shelf::ShelfStore;
 fn indexed_pages_keep_order_and_exclude_removed_hits(cx: &mut TestAppContext) {
     let fs = FakeFs::new();
     fs.insert_dir(
-        r"C:\s",
+        fixture_path!("s"),
         (0..2101)
             .map(|i| file(&format!("photo{i:04}.jpg"), 1))
             .collect(),
@@ -34,7 +34,7 @@ fn indexed_pages_keep_order_and_exclude_removed_hits(cx: &mut TestAppContext) {
     cx.run_until_parked();
     view.update(cx, |v, cx| {
         assert_eq!(final_hits(v).len(), 2000);
-        v.forget_search_hits(&[r"C:\s\photo2099.jpg".into()], cx);
+        v.forget_search_hits(&[fixture_path!("s", "photo2099.jpg").into()], cx);
         v.prefetch_computer(&(1980..2000), 2000, cx);
     });
     cx.run_until_parked();
@@ -54,8 +54,8 @@ fn search<'a>(
     query: &str,
     count: usize,
 ) -> (Entity<Explorer>, &'a mut VisualTestContext) {
-    let (view, cx) = setup(cx, fs, shell, r"C:\s");
-    wait_until(cx, &view, "load", loaded(r"C:\s"));
+    let (view, cx) = setup(cx, fs, shell, fixture_path!("s"));
+    wait_until(cx, &view, "load", loaded(fixture_path!("s")));
     cx.dispatch_action(FocusSearch);
     cx.simulate_input(query);
     wait_until(cx, &view, "search results", |v| {
@@ -95,9 +95,9 @@ const GAMMA: &str = "gamma_x.txt";
 #[gpui::test]
 fn search_photo_wall_keeps_both_paths_and_returns_from_location(cx: &mut TestAppContext) {
     let fs = FakeFs::new();
-    fs.insert_dir(r"C:\s", vec![dir("a"), dir("b")]);
-    fs.insert_dir(r"C:\s\a", vec![file("same.jpg", 1)]);
-    fs.insert_dir(r"C:\s\b", vec![file("same.jpg", 2)]);
+    fs.insert_dir(fixture_path!("s"), vec![dir("a"), dir("b")]);
+    fs.insert_dir(fixture_path!("s", "a"), vec![file("same.jpg", 1)]);
+    fs.insert_dir(fixture_path!("s", "b"), vec![file("same.jpg", 2)]);
     let (view, cx) = search(cx, fs, Arc::default(), "same", 2);
     cx.simulate_keystrokes("down ctrl-shift-9");
     cx.run_until_parked();
@@ -110,7 +110,7 @@ fn search_photo_wall_keeps_both_paths_and_returns_from_location(cx: &mut TestApp
     }
     cx.simulate_keystrokes("shift-enter");
     wait_until(cx, &view, "location", |v| {
-        !v.search.mode && v.current_path() != Some(std::path::Path::new(r"C:\s"))
+        !v.search.mode && v.current_path() != Some(std::path::Path::new(fixture_path!("s")))
     });
     cx.simulate_keystrokes("alt-left");
     wait_until(cx, &view, "restored results", |v| {

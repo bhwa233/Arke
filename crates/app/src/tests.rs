@@ -28,6 +28,16 @@ use crate::shell::{
 };
 use crate::workspace::{CloseTab, NewTab, Workspace};
 
+// FakeFs keys must match paths built with Path::join on the host.
+macro_rules! fixture_path {
+    ($first:literal $(, $part:literal)*) => {{
+        #[cfg(windows)]
+        { concat!("C:\\", $first $(, "\\", $part)*) }
+        #[cfg(not(windows))]
+        { concat!("/", $first $(, "/", $part)*) }
+    }};
+}
+
 mod a11y_tree;
 mod archive_password;
 mod arrange;

@@ -1046,7 +1046,11 @@ mod tests {
         assert!(idx.toggle(std::slice::from_ref(&a), "red"));
         assert!(idx.toggle(std::slice::from_ref(&a), "cyan"));
         assert_eq!(
-            idx.tag_ids_of(Path::new(r"c:\DOCS\A.TXT")),
+            idx.tag_ids_of(if cfg!(windows) {
+                Path::new(r"c:\DOCS\A.TXT")
+            } else {
+                &a.0
+            }),
             vec!["red".to_owned(), "cyan".to_owned()]
         );
 

@@ -52,13 +52,13 @@ fn click(cx: &mut VisualTestContext, at: gpui::Point<Pixels>) {
 fn setup_tagged_workspace(cx: &mut TestAppContext) -> (Entity<Workspace>, &mut VisualTestContext) {
     let fs = FakeFs::new();
     fs.insert_dir(
-        r"C:\work",
+        fixture_path!("work"),
         vec![dir("sub"), file("alpha.txt", 10), file("beta.md", 20)],
     );
-    fs.insert_dir(r"C:\work\sub", vec![file("gamma.rs", 30)]);
-    let (ws, cx) = setup_workspace(cx, fs, r"C:\work");
+    fs.insert_dir(fixture_path!("work", "sub"), vec![file("gamma.rs", 30)]);
+    let (ws, cx) = setup_workspace(cx, fs, fixture_path!("work"));
     let view = ws.update(cx, |ws, _| ws.active_view().clone());
-    wait_until(cx, &view, "load", loaded(r"C:\work"));
+    wait_until(cx, &view, "load", loaded(fixture_path!("work")));
     cx.simulate_resize(gpui::size(px(1200.), px(900.)));
     refresh(cx);
     (ws, cx)
@@ -68,7 +68,7 @@ fn setup_tagged_workspace(cx: &mut TestAppContext) -> (Entity<Workspace>, &mut V
 fn context_menu_tags_and_untags_files_and_shows_dots(cx: &mut TestAppContext) {
     let (ws, cx) = setup_tagged_workspace(cx);
     let view = ws.update(cx, |ws, _| ws.active_view().clone());
-    let alpha = PathBuf::from(r"C:\work\alpha.txt");
+    let alpha = PathBuf::from(fixture_path!("work", "alpha.txt"));
 
     let row = view.update(cx, |v, _| {
         let b = v.list_bounds_for_test();
@@ -141,7 +141,7 @@ fn context_menu_tags_and_untags_files_and_shows_dots(cx: &mut TestAppContext) {
 fn custom_tag_popover_creates_applies_and_lists_below_builtins(cx: &mut TestAppContext) {
     let (ws, cx) = setup_tagged_workspace(cx);
     let view = ws.update(cx, |ws, _| ws.active_view().clone());
-    let alpha = PathBuf::from(r"C:\work\alpha.txt");
+    let alpha = PathBuf::from(fixture_path!("work", "alpha.txt"));
 
     let row = view.update(cx, |v, _| {
         let b = v.list_bounds_for_test();
@@ -199,9 +199,9 @@ fn custom_tag_popover_creates_applies_and_lists_below_builtins(cx: &mut TestAppC
 #[gpui::test]
 fn sidebar_tags_section_opens_aggregated_page_and_filters_across_folders(cx: &mut TestAppContext) {
     let (ws, cx) = setup_tagged_workspace(cx);
-    let alpha = PathBuf::from(r"C:\work\alpha.txt");
-    let gamma = PathBuf::from(r"C:\work\sub\gamma.rs");
-    let beta = PathBuf::from(r"C:\work\beta.md");
+    let alpha = PathBuf::from(fixture_path!("work", "alpha.txt"));
+    let gamma = PathBuf::from(fixture_path!("work", "sub", "gamma.rs"));
+    let beta = PathBuf::from(fixture_path!("work", "beta.md"));
 
     let custom_id = cx.update(|_, cx| {
         TagStore::global(cx).update(cx, |store, cx| {
@@ -309,7 +309,7 @@ fn sidebar_tags_section_collapses_and_hides(cx: &mut TestAppContext) {
 #[gpui::test]
 fn tags_view_reveals_item_in_parent_folder_and_back_returns(cx: &mut TestAppContext) {
     let (ws, cx) = setup_tagged_workspace(cx);
-    let gamma = PathBuf::from(r"C:\work\sub\gamma.rs");
+    let gamma = PathBuf::from(fixture_path!("work", "sub", "gamma.rs"));
     cx.update(|_, cx| {
         TagStore::global(cx).update(cx, |s, cx| {
             s.toggle(&[(gamma.clone(), false)], "purple", cx);
@@ -324,11 +324,11 @@ fn tags_view_reveals_item_in_parent_folder_and_back_returns(cx: &mut TestAppCont
     let view = ws.update(cx, |ws, _| ws.active_view().clone());
     assert_eq!(
         view.read_with(cx, |v, _| v.visible_tag_paths_for_test()),
-        vec![gamma]
+        vec![gamma.clone()]
     );
 
     // Double-clicking the Location cell navigates to C:\work\sub and selects gamma.rs.
-    let loc = bounds(cx, r"location:C:\work\sub\gamma.rs").center();
+    let loc = bounds(cx, &format!("location:{}", gamma.display())).center();
     cx.simulate_event(MouseDownEvent {
         position: loc,
         button: MouseButton::Left,
@@ -343,7 +343,12 @@ fn tags_view_reveals_item_in_parent_folder_and_back_returns(cx: &mut TestAppCont
         click_count: 2,
     });
     cx.run_until_parked();
-    wait_until(cx, &view, "navigated to sub", loaded(r"C:\work\sub"));
+    wait_until(
+        cx,
+        &view,
+        "navigated to sub",
+        loaded(fixture_path!("work", "sub")),
+    );
     refresh(cx);
     assert!(!view.read_with(cx, |v, _| v.in_tag_view()), "left tag view");
     assert!(view.read_with(cx, |v, _| v.selection.contains("gamma.rs")));
@@ -360,7 +365,7 @@ fn tags_view_reveals_item_in_parent_folder_and_back_returns(cx: &mut TestAppCont
 #[gpui::test]
 fn tags_view_uses_native_explorer_context_menu(cx: &mut TestAppContext) {
     let (ws, cx) = setup_tagged_workspace(cx);
-    let alpha = PathBuf::from(r"C:\work\alpha.txt");
+    let alpha = PathBuf::from(fixture_path!("work", "alpha.txt"));
 
     cx.update(|_, cx| {
         TagStore::global(cx).update(cx, |s, cx| {
@@ -417,7 +422,7 @@ fn tags_view_uses_native_explorer_context_menu(cx: &mut TestAppContext) {
 )]
 fn open_containing_folder_menu_item_works_and_ctrl_opens_new_tab(cx: &mut TestAppContext) {
     let (ws, cx) = setup_tagged_workspace(cx);
-    let gamma = PathBuf::from(r"C:\work\sub\gamma.rs");
+    let gamma = PathBuf::from(fixture_path!("work", "sub", "gamma.rs"));
 
     cx.update(|_, cx| {
         TagStore::global(cx).update(cx, |s, cx| {
@@ -490,7 +495,12 @@ fn open_containing_folder_menu_item_works_and_ctrl_opens_new_tab(cx: &mut TestAp
     });
     cx.run_until_parked();
     let new_view = ws.update(cx, |ws, _| ws.active_view().clone());
-    wait_until(cx, &new_view, "new tab loaded sub", loaded(r"C:\work\sub"));
+    wait_until(
+        cx,
+        &new_view,
+        "new tab loaded sub",
+        loaded(fixture_path!("work", "sub")),
+    );
     refresh(cx);
     let tabs_after = ws.read_with(cx, |ws, _| ws.tab_views().count());
     assert_eq!(
@@ -524,7 +534,7 @@ fn open_containing_folder_menu_item_works_and_ctrl_opens_new_tab(cx: &mut TestAp
         cx,
         &new_view,
         "current tab navigated to sub",
-        loaded(r"C:\work\sub"),
+        loaded(fixture_path!("work", "sub")),
     );
     refresh(cx);
     assert!(!new_view.read_with(cx, |v, _| v.in_tag_view()));
