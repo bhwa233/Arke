@@ -298,10 +298,11 @@ fn main() {
     }
     let manifest = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap_or_default());
     let version = env_or("ARKE_VERSION", || {
-        let version = std::env::var("CARGO_PKG_VERSION").unwrap();
         let year = env!("CARGO_PKG_VERSION_MAJOR");
         if year.len() == 4 {
-            let md = env!("CARGO_PKG_VERSION_MINOR").parse::<u32>().unwrap();
+            let md = env!("CARGO_PKG_VERSION_MINOR")
+                .parse::<u32>()
+                .unwrap_or_else(|err| panic!("invalid calendar month and day: {err}"));
             format!(
                 "{year}.{}.{}.{}",
                 md / 100,
@@ -309,7 +310,7 @@ fn main() {
                 env!("CARGO_PKG_VERSION_PATCH")
             )
         } else {
-            version
+            env!("CARGO_PKG_VERSION").to_owned()
         }
     });
     let channel = env_or("ARKE_CHANNEL", || "dev".into());

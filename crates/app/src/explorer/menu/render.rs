@@ -556,12 +556,28 @@ impl Explorer {
                         }),
                 )
         });
+        div()
+            .debug_selector(|| "menu-tags-row".to_owned())
+            .mx(theme::s_4())
+            .px(theme::s_8())
+            .py(theme::s_6())
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap(theme::s_4())
+            .children(dots)
+            .child(Self::add_tag_button(menu, level, cx))
+            .into_any_element()
+    }
+
+    fn add_tag_button(menu: &ContextMenu, level: usize, cx: &mut Context<Self>) -> AnyElement {
+        let owner = menu.owner;
         let add_label: SharedString = t!("tag.add_new").into_owned().into();
-        let add_btn = div()
+        div()
             .id("menu-tag-add")
             .debug_selector(|| "menu-tag-add".to_owned())
             .a11y_menu_item(add_label.clone(), true, false, false)
-            .size(hit_size)
+            .size(theme::tag_swatch_hit())
             .flex_none()
             .flex()
             .items_center()
@@ -584,7 +600,7 @@ impl Explorer {
             ))
             .child(
                 div()
-                    .size(swatch_size)
+                    .size(theme::tag_swatch())
                     .flex()
                     .items_center()
                     .justify_center()
@@ -598,18 +614,7 @@ impl Explorer {
                             .size(theme::icon_sm())
                             .text_color(theme::text()),
                     ),
-            );
-        div()
-            .debug_selector(|| "menu-tags-row".to_owned())
-            .mx(theme::s_4())
-            .px(theme::s_8())
-            .py(theme::s_6())
-            .flex()
-            .items_center()
-            .justify_between()
-            .gap(theme::s_4())
-            .children(dots)
-            .child(add_btn)
+            )
             .into_any_element()
     }
 

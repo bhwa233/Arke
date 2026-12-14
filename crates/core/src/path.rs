@@ -57,7 +57,7 @@ fn linux_drive_path(input: &str) -> Option<String> {
             format!(
                 "{}:{}",
                 input[1..2].to_ascii_uppercase(),
-                &input[2..].replace('/', "\\")
+                input[2..].replace('/', "\\")
             )
         })
 }

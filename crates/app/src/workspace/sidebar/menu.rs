@@ -45,18 +45,24 @@ pub(in crate::workspace) enum MenuFor {
 pub(super) const fn menu_glyph(action: &SidebarAction) -> Option<Icon> {
     use SidebarAction as A;
     Some(match action {
-        A::OpenInNewTab(_) | A::OpenRecycleInNewTab | A::SwitchToTab(_) => Icon::TabOpen,
-        A::OpenInNewWindow(_) => Icon::External,
+        A::OpenTagsInNewTab(_)
+        | A::OpenInNewTab(_)
+        | A::OpenRecycleInNewTab
+        | A::SwitchToTab(_) => Icon::TabOpen,
         A::MoreOptions(_) => Icon::Menu,
         A::TogglePin(_) | A::TogglePinTab(_) => Icon::Pin,
         A::MoveToList(_) => Icon::ViewList,
         A::MoveToTiles(_) => Icon::ViewGrid,
         A::HidePlace(_) => Icon::EyeOff,
-        A::RenamePlace(_) | A::RenameFavorite(_) | A::RenameTab(_) => Icon::Rename,
+        A::RenameTag(_) | A::RenamePlace(_) | A::RenameFavorite(_) | A::RenameTab(_) => {
+            Icon::Rename
+        }
         A::OpenTerminal(_) => Icon::Terminal,
         A::OpenInExplorer(_) => Icon::Explorer,
         A::CopyPath(_) => Icon::CopyPath,
-        A::CopyItem(_) | A::ShelfToHere { is_move: false } => Icon::Copy,
+        A::TransferToGroup { is_move: false, .. }
+        | A::CopyItem(_)
+        | A::ShelfToHere { is_move: false } => Icon::Copy,
         A::Properties(..) => Icon::Info,
         A::OpenFile(_) => Icon::Open,
         A::RevealFile(_) | A::ShelfReveal(_) | A::HistoryJump { .. } | A::TimelineStep { .. } => {
@@ -80,27 +86,23 @@ pub(super) const fn menu_glyph(action: &SidebarAction) -> Option<Icon> {
         | A::CloseSide(_)
         | A::CloseGroup(_) => Icon::Close,
         A::DuplicateTab(_) => Icon::TabNew,
-        A::NewTab => Icon::Plus,
+        A::AddCustomTag(_) | A::NewTab => Icon::Plus,
         A::OpenWorkspaces | A::SaveWorkspace => Icon::Workspaces,
         A::OpenCommandPalette => Icon::Bolt,
         A::TabsToSide => Icon::TabsSide,
         A::ReopenClosedTab | A::RestoreAllRecycled => Icon::Restore,
-        A::Unsplit(_) => Icon::Split,
         A::OpenTags(_) => Icon::Tag,
-        A::OpenTagsInNewTab(_) => Icon::TabOpen,
-        A::AddCustomTag(_) => Icon::Plus,
-        A::RenameTag(_) => Icon::Rename,
-        A::OpenBeside(_)
+        A::Unsplit(_)
+        | A::OpenBeside(_)
         | A::SplitTab(..)
         | A::SplitAndMove(_)
         | A::OpenFolderInDirection { .. } => Icon::Split,
-        A::MoveTab(..)
+        A::OpenInNewWindow(_)
+        | A::MoveTab(..)
         | A::MoveGroup(..)
         | A::TabInNewWindow { .. }
         | A::GroupInNewWindow { .. } => Icon::External,
-        A::TransferToGroup { is_move: true, .. } => Icon::Cut,
-        A::TransferToGroup { is_move: false, .. } => Icon::Copy,
-        A::ShelfToHere { is_move: true } => Icon::Cut,
+        A::ShelfToHere { is_move: true } | A::TransferToGroup { is_move: true, .. } => Icon::Cut,
         A::WindowMinimize => Icon::WinMin,
         A::WindowMaximize => Icon::WinMax,
         A::WindowRestore => Icon::WinRestore,
@@ -163,15 +165,6 @@ fn access_name(label: &str, action: &SidebarAction) -> Option<&'static str> {
             move_tab: false, ..
         } => "copy_tab_window",
         A::CloseGroup(_) => "close_group",
-        A::OpenTags(_)
-        | A::AddCustomTag(_)
-        | A::ClearTag(_)
-        | A::DeleteTag(_)
-        | A::MoveTab(..)
-        | A::MoveGroup(..)
-        | A::OpenFolderInDirection { .. }
-        | A::GroupInNewWindow { .. }
-        | A::TransferToGroup { .. } => return None,
         A::CloseTabsAfter(_) => "close_right",
         A::CloseDuplicateTabs => "close_dups",
         A::RenameTab(_) => "rename_tab",
@@ -187,7 +180,16 @@ fn access_name(label: &str, action: &SidebarAction) -> Option<&'static str> {
         A::OpenInNewWindow(_) => "new_window",
         A::MoreOptions(_) => "more",
         A::HidePlace(_) => "hide_place",
-        A::MapDrive
+        A::OpenTags(_)
+        | A::AddCustomTag(_)
+        | A::ClearTag(_)
+        | A::DeleteTag(_)
+        | A::MoveTab(..)
+        | A::MoveGroup(..)
+        | A::OpenFolderInDirection { .. }
+        | A::GroupInNewWindow { .. }
+        | A::TransferToGroup { .. }
+        | A::MapDrive
         | A::RemoveRecent(_)
         | A::SetSidebarPeek(_)
         | A::ToggleFollow(_)
@@ -242,7 +244,8 @@ const fn menu_group(action: &SidebarAction) -> u8 {
         | A::OpenFile(_)
         | A::RevealFile(_)
         | A::ShelfReveal(_) => 0,
-        A::TogglePin(_)
+        A::RenameTag(_)
+        | A::TogglePin(_)
         | A::MoveToList(_)
         | A::MoveToTiles(_)
         | A::RenamePlace(_)
@@ -273,16 +276,14 @@ const fn menu_group(action: &SidebarAction) -> u8 {
         | A::CloseDuplicateTabs
         | A::CloseAllTabs(_)
         | A::ReopenClosedTab => 5,
-        A::Unsplit(_) | A::CloseSide(_) => 6,
-        A::RenameTag(_) => 1,
-        A::SplitTab(..)
+        A::Unsplit(_)
+        | A::CloseSide(_)
+        | A::SplitTab(..)
         | A::SplitAndMove(_)
         | A::TabInNewWindow { .. }
         | A::GroupInNewWindow { .. }
         | A::TransferToGroup { .. }
         | A::CloseGroup(_) => 6,
-        A::OpenFolderInDirection { split: true, .. } => 16,
-        A::MoveTab(..) | A::MoveGroup(..) | A::OpenFolderInDirection { split: false, .. } => 17,
         A::WindowMinimize | A::WindowMaximize | A::WindowRestore | A::WindowClose => 7,
         A::OpenSettings => 8,
         A::ShelfToHere { .. } => 9,
@@ -292,8 +293,12 @@ const fn menu_group(action: &SidebarAction) -> u8 {
         A::ToggleFollow(_) => 14,
         A::FavoritesAsList(_) => 15,
         // The "All tabs" list: the tabs, then what the title row had no room for.
-        A::SwitchToTab(_) => 16,
-        A::NewTab | A::OpenWorkspaces => 17,
+        A::OpenFolderInDirection { split: true, .. } | A::SwitchToTab(_) => 16,
+        A::MoveTab(..)
+        | A::MoveGroup(..)
+        | A::OpenFolderInDirection { split: false, .. }
+        | A::NewTab
+        | A::OpenWorkspaces => 17,
         // A tab's menu with the tabs in the title bar: what the strip's own row has buttons for.
         A::OpenCommandPalette | A::TabsToSide => 18,
         // Saving the tabs as a workspace, and the saved ones to open.
@@ -323,14 +328,14 @@ fn is_system_drive(path: &Path) -> bool {
 /// does for a shortcut in the file list (File Explorer's rows say "Windows File Explorer").
 pub(in crate::workspace) fn file_menu(path: &Path) -> Vec<SidebarRow> {
     let path = path.to_path_buf();
-    vec![
-        row(t!("menu.open"), SidebarAction::OpenFile(path.clone())),
-        row(
+    let mut rows = vec![row(t!("menu.open"), SidebarAction::OpenFile(path.clone()))];
+    if let Some(parent) = arke_core::path::parent(&path) {
+        rows.push(row(
             t!("menu.open_new_window"),
-            SidebarAction::OpenInNewWindow(
-                arke_core::path::parent(&path).expect("file has a parent"),
-            ),
-        ),
+            SidebarAction::OpenInNewWindow(parent),
+        ));
+    }
+    rows.extend([
         row(
             t!("menu.open_file_location"),
             SidebarAction::RevealFile(path.clone()),
@@ -341,21 +346,22 @@ pub(in crate::workspace) fn file_menu(path: &Path) -> Vec<SidebarRow> {
             SidebarAction::Properties(path.clone(), false),
         ),
         row(t!("menu.remove_recent"), SidebarAction::RemoveRecent(path)),
-    ]
+    ]);
+    rows
 }
 
 /// The menu of a favorite that is a file (#348): a file's rows, as a recent file's on Home has
 /// them, with the favorite's own (remove, rename) and Copy beside Copy path.
 fn favorite_file_menu(path: &Path) -> Vec<SidebarRow> {
     let path = path.to_path_buf();
-    vec![
-        row(t!("menu.open"), SidebarAction::OpenFile(path.clone())),
-        row(
+    let mut rows = vec![row(t!("menu.open"), SidebarAction::OpenFile(path.clone()))];
+    if let Some(parent) = arke_core::path::parent(&path) {
+        rows.push(row(
             t!("menu.open_new_window"),
-            SidebarAction::OpenInNewWindow(
-                arke_core::path::parent(&path).expect("file has a parent"),
-            ),
-        ),
+            SidebarAction::OpenInNewWindow(parent),
+        ));
+    }
+    rows.extend([
         row(
             t!("menu.open_file_location"),
             SidebarAction::RevealFile(path.clone()),
@@ -374,7 +380,8 @@ fn favorite_file_menu(path: &Path) -> Vec<SidebarRow> {
             t!("menu.properties"),
             SidebarAction::Properties(path, false),
         ),
-    ]
+    ]);
+    rows
 }
 
 pub(in crate::workspace) struct SidebarMenu {

@@ -866,19 +866,6 @@ impl Workspace {
         }
     }
 
-    /// State needed by views outside `Workspace` (such as Settings) to draw the title bar's
-    /// Workspaces dropdown button.
-    pub(super) fn title_workspaces_control_state(
-        &self,
-        cx: &App,
-    ) -> (Option<String>, bool, Rc<Cell<Bounds<Pixels>>>) {
-        (
-            self.shown_workspace_name(cx),
-            self.saved.dropdown,
-            Rc::clone(&self.saved.button_bounds),
-        )
-    }
-
     /// Title bar Workspaces control: dropdown button anchored on the left of the title bar.
     pub(super) fn title_workspaces_control(&self, cx: &mut Context<Self>) -> AnyElement {
         title_workspaces_control_of(

@@ -343,9 +343,7 @@ impl Explorer {
         let opts = self.tree_list_options();
         for listing in self.parent_listings_mut() {
             listing.failed = None;
-            listing.model.generation = listing
-                .service
-                .navigate(listing.model.path.clone(), opts.clone());
+            listing.model.generation = listing.service.navigate(listing.model.path.clone(), opts);
         }
     }
 
@@ -362,7 +360,7 @@ impl Explorer {
                 let sorted = service::resort(&model.entries, spec);
                 model.replace_sorted(Arc::new(sorted), spec);
             } else {
-                model.generation = listing.service.navigate(model.path.clone(), opts.clone());
+                model.generation = listing.service.navigate(model.path.clone(), opts);
             }
         }
     }

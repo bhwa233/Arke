@@ -4109,7 +4109,7 @@ fn a_pinned_tab_dragged_into_a_split_stays_pinned(cx: &mut TestAppContext) {
     ws.update(cx, |ws, cx| ws.toggle_pin(0, cx));
     cx.run_until_parked();
     ws.update_in(cx, |ws, window, cx| {
-        ws.move_group_tab(0, crate::workspace::groups::Direction::Right, window, cx)
+        ws.move_group_tab(0, crate::workspace::groups::Direction::Right, window, cx);
     });
     cx.run_until_parked();
     ws.update(cx, |ws, cx| {

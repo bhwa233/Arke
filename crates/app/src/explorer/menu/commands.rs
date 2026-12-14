@@ -224,9 +224,7 @@ impl Explorer {
                     let path = if *is_dir {
                         path.clone()
                     } else {
-                        path.parent()
-                            .map(PathBuf::from)
-                            .unwrap_or_else(|| path.clone())
+                        path.parent().map_or_else(|| path.clone(), PathBuf::from)
                     };
                     crate::instance::open_new_window(Some(path));
                 }

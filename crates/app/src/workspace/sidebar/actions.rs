@@ -100,7 +100,7 @@ impl Workspace {
         self.menu = None;
         match action {
             // Its row opens a submenu (`submenu.rs`).
-            SidebarAction::MoreOptions(_) => {}
+            SidebarAction::MoreOptions(_) | SidebarAction::SplitAndMove(_) => {}
             SidebarAction::ShelfToHere { .. }
             | SidebarAction::ShelfClear
             | SidebarAction::ShelfRemove(_)
@@ -279,7 +279,6 @@ impl Workspace {
                     self.close_all_tabs(window, cx);
                 }
             }
-            SidebarAction::SplitAndMove(_) => {}
             SidebarAction::CloseTabsAfter(ix) => self.close_tabs_after(ix, window, cx),
             SidebarAction::CloseDuplicateTabs => self.close_duplicate_tabs(window, cx),
             SidebarAction::RenameTab(ix) => self.start_tab_rename(ix, window, cx),

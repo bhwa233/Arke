@@ -1670,11 +1670,11 @@ impl Explorer {
                     }
                 }
                 Some(r) if self.view_mode == ViewMode::Photos && !r.hits.is_empty() => {
-                    if !self
+                    if self
                         .search
                         .wall_entries
                         .as_ref()
-                        .is_some_and(|(hits, _)| hits.as_ptr() == Arc::as_ptr(&r.hits))
+                        .is_none_or(|(hits, _)| hits.as_ptr() != Arc::as_ptr(&r.hits))
                     {
                         let entries = r
                             .hits

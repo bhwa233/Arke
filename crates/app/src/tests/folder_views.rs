@@ -347,7 +347,7 @@ fn columns_view_keeps_columns_while_browsing(cx: &mut TestAppContext) {
                 FolderView {
                     view: ViewMode::Icons,
                     icons: crate::explorer::IconSize::LARGE,
-                    picked: Default::default(),
+                    picked: Picked::default(),
                     column: SortColumn::Name,
                     ascending: true,
                     then: [None; 2],

@@ -152,32 +152,31 @@ impl Workspace {
             entered: Rc::clone(&entered),
             back: Rc::clone(&back),
         };
-        let (rows, actions) = match &action {
-            SidebarAction::MoreOptions(path) => (SideRows::Windows(path.clone()), Vec::new()),
-            _ => {
-                let area = menu.main_area;
-                let rows = match &action {
-                    SidebarAction::Layout(layout) if layout.opens_list() => {
-                        self.listed_rows(layout, cx)
-                    }
-                    SidebarAction::SplitAndMove(sub) => self.submenu_items(sub),
-                    _ => return,
-                };
-                let access = menu_access(&rows);
-                let shown = rows
-                    .iter()
-                    .zip(access)
-                    .map(|((label, action), access)| SideRow {
-                        label: label.clone(),
-                        access,
-                        icon: menu_glyph(action),
-                        enabled: self.direction_enabled(action, area, cx),
-                    });
-                (
-                    SideRows::Own(shown.collect()),
-                    rows.into_iter().map(|(_, action)| action).collect(),
-                )
-            }
+        let (rows, actions) = if let SidebarAction::MoreOptions(path) = &action {
+            (SideRows::Windows(path.clone()), Vec::new())
+        } else {
+            let area = menu.main_area;
+            let rows = match &action {
+                SidebarAction::Layout(layout) if layout.opens_list() => {
+                    self.listed_rows(layout, cx)
+                }
+                SidebarAction::SplitAndMove(sub) => self.submenu_items(sub),
+                _ => return,
+            };
+            let access = menu_access(&rows);
+            let shown = rows
+                .iter()
+                .zip(access)
+                .map(|((label, action), access)| SideRow {
+                    label: label.clone(),
+                    access,
+                    icon: menu_glyph(action),
+                    enabled: self.direction_enabled(action, area, cx),
+                });
+            (
+                SideRows::Own(shown.collect()),
+                rows.into_iter().map(|(_, action)| action).collect(),
+            )
         };
         let view = self.active_view().clone();
         view.update(cx, |view, cx| {

@@ -329,15 +329,15 @@ fn next_version(changes: &[Change]) -> Result<(u64, u64, u64)> {
     Ok(apply(pending_bump(changes), current_version()?))
 }
 
-/// Today's date (UTC) as YYYYMMDD.
-fn today() -> String {
+/// Today's date (UTC+8) as YYYYMMDD.
+fn today() -> Result<String> {
     let secs = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs());
+        .duration_since(std::time::UNIX_EPOCH)?
+        .as_secs();
     // Stable releases roll over at midnight in Beijing (UTC+8).
-    let days = i64::try_from((secs + 8 * 3600) / 86_400).unwrap();
+    let days = i64::try_from((secs + 8 * 3600) / 86_400)?;
     let (y, m, d) = civil(days);
-    format!("{y:04}{m:02}{d:02}")
+    Ok(format!("{y:04}{m:02}{d:02}"))
 }
 
 fn civil(days: i64) -> (i64, i64, i64) {
@@ -517,7 +517,7 @@ fn release_version(channel: &str, args: &[String]) -> Result<String> {
         "nightly" => Ok(format!(
             "{}-nightly.{}",
             fmt_triple(next_version(&changes)?),
-            today()
+            today()?
         )),
         other => bail!("unknown channel: {other} (stable, rc, nightly)"),
     }
@@ -722,17 +722,18 @@ fn next_calendar(date: &str, tags: &str) -> Result<(u64, u64, u64)> {
 }
 
 #[test]
-fn calendar_counts_remote_stable_tags_numerically() {
+fn calendar_counts_remote_stable_tags_numerically() -> Result<()> {
     let tags =
         "a\trefs/tags/v2026.12.12.10\nb\trefs/tags/v2026.12.12.9\nc\trefs/tags/v2026.12.12.11-rc.1";
     assert_eq!(
-        public_version(next_calendar("20261212", tags).unwrap()),
+        public_version(next_calendar("20261212", tags)?),
         "2026.12.12.11"
     );
     assert_eq!(
-        public_version(next_calendar("20270101", tags).unwrap()),
+        public_version(next_calendar("20270101", tags)?),
         "2027.1.1.1"
     );
+    Ok(())
 }
 
 fn cmd_version() -> Result<()> {
@@ -755,7 +756,7 @@ fn cmd_version() -> Result<()> {
         problems.join("\n  ")
     );
     let current = fmt_triple(current_version()?);
-    let date = today();
+    let date = today()?;
     let tags = git(&["ls-remote", "--tags", "--refs", "origin", "v*.*.*.*"])
         .context("could not read origin release tags")?;
     let calendar = next_calendar(&date, &tags)?;
@@ -764,6 +765,21 @@ fn cmd_version() -> Result<()> {
         "release already prepared or date behind current version"
     );
     let next = public_version(calendar);
+    let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
+    let check = Command::new(cargo)
+        .args([
+            "clippy",
+            "--locked",
+            "--workspace",
+            "--all-targets",
+            "--",
+            "-D",
+            "warnings",
+        ])
+        .current_dir(root())
+        .status()
+        .context("running pre-release clippy")?;
+    ensure!(check.success(), "clippy failed before versioning");
     write_version(&root(), &changes, &current, &fmt_triple(calendar), &date)?;
     println!(
         "{current} -> {next}: updated Cargo.toml and the changelogs, used {} changesets",

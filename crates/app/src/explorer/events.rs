@@ -238,6 +238,31 @@ impl Explorer {
         }
     }
 
+    fn restore_search_visit(
+        &mut self,
+        visit: arke_core::history::SearchVisit,
+        cx: &mut Context<Self>,
+    ) {
+        let (terms, text) = arke_core::index_query::take_conditions(&visit.query, false);
+        self.filter_terms = terms;
+        self.filter_input
+            .update(cx, |input, cx| input.replace_text(text, cx));
+        self.query = visit.query;
+        self.search.global = visit.global;
+        self.search.within = visit.within;
+        self.search.sort = visit.sort;
+        self.set_view_mode(
+            if visit.photos {
+                super::ViewMode::Photos
+            } else {
+                super::ViewMode::Details
+            },
+            cx,
+        );
+        self.set_search_mode(true, cx);
+        self.pc_query.restore = visit.progress;
+    }
+
     fn handle_io(&mut self, event: IoEvent, cx: &mut Context<Self>) {
         let current = self.dir_service.current_gen();
         match event {
@@ -261,25 +286,7 @@ impl Explorer {
                     let stepped = self.commit_navigation(pending, &path, sorted_by);
                     self.folder_view_on_commit(folder_view, cx);
                     if let Some(visit) = search {
-                        let (terms, text) =
-                            arke_core::index_query::take_conditions(&visit.query, false);
-                        self.filter_terms = terms;
-                        self.filter_input
-                            .update(cx, |input, cx| input.replace_text(text, cx));
-                        self.query = visit.query;
-                        self.search.global = visit.global;
-                        self.search.within = visit.within;
-                        self.search.sort = visit.sort;
-                        self.set_view_mode(
-                            if visit.photos {
-                                super::ViewMode::Photos
-                            } else {
-                                super::ViewMode::Details
-                            },
-                            cx,
-                        );
-                        self.set_search_mode(true, cx);
-                        self.pc_query.restore = visit.progress;
+                        self.restore_search_visit(*visit, cx);
                     }
                     cx.emit(ExplorerEvent::Navigated {
                         path: path.clone(),

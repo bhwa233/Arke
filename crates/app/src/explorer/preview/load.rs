@@ -279,11 +279,11 @@ pub(super) fn load_svg(
     fs: &dyn Fs,
     renderer: &gpui::SvgRenderer,
     path: &Path,
-    size: u64,
+    source_bytes: u64,
     side: u32,
 ) -> PreviewData {
     use gpui::{DevicePixels, SvgSize};
-    if size == 0 || size > SVG_MAX_SOURCE {
+    if source_bytes == 0 || source_bytes > SVG_MAX_SOURCE {
         return PreviewData::Nothing;
     }
     let device = |v: u32| DevicePixels(i32::try_from(v).unwrap_or(i32::MAX));
@@ -335,7 +335,7 @@ pub(crate) fn svg_thumbnail(
     fs: &dyn Fs,
     renderer: &gpui::SvgRenderer,
     path: &Path,
-    size: u64,
+    source_bytes: u64,
     side: u32,
 ) -> Option<arke_core::thumbs::Thumbnail> {
     let PreviewData::Image {
@@ -343,7 +343,7 @@ pub(crate) fn svg_thumbnail(
         height,
         image,
         ..
-    } = load_svg(fs, renderer, path, size, side)
+    } = load_svg(fs, renderer, path, source_bytes, side)
     else {
         return None;
     };

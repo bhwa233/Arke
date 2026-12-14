@@ -31,8 +31,13 @@ jobs:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       GH_REPO: ${{ github.repository }}
       TAG: ${{ inputs.tag || github.event.workflow_run.head_branch }}
+      VT_ENABLED: ${{ secrets.VT_API_KEY != '' }}
     steps:
+      - name: report skipped scan
+        if: env.VT_ENABLED != 'true'
+        run: echo "::notice::Skipping VirusTotal scan because VT_API_KEY is not configured."
       - name: download the exes
+        if: env.VT_ENABLED == 'true'
         run: |
           gh release download "$TAG" --pattern '*.exe' --dir dist
           # A stable release also has these files under names without the version (the README's
@@ -42,14 +47,11 @@ jobs:
       # Files under 32 MB go to /files; larger ones (the x64 exe) need a one-time upload URL.
       # Links point at the file's SHA-256 page, which shows the result once the engines finish.
       - name: upload to VirusTotal
+        if: env.VT_ENABLED == 'true'
         env:
           VT_API_KEY: ${{ secrets.VT_API_KEY }}
         run: |
           set -euo pipefail
-          if [ -z "$VT_API_KEY" ]; then
-            echo "::error::VT_API_KEY is empty: the job didn't get the VirusTotal environment's secret"
-            exit 1
-          fi
           links=()
           for exe in dist/*.exe; do
             size=$(stat -c %s "$exe")
@@ -74,6 +76,7 @@ jobs:
       # Then which file to download. Both go after the changes: Arke shows the notes in its update
       # notice and stops reading at the VirusTotal line, so neither shows up in the app.
       - name: add the links and the download guide to the release notes
+        if: env.VT_ENABLED == 'true'
         run: |
           set -euo pipefail
           gh release view "$TAG" --json body --jq .body > notes.md

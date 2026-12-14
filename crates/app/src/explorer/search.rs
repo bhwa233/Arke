@@ -12,14 +12,16 @@ use gpui::{Context, ScrollStrategy, UniformListScrollHandle};
 
 use super::{Explorer, similar};
 
+type WallEntries = (
+    std::sync::Weak<Vec<Arc<SearchHit>>>,
+    Arc<Vec<arke_core::Entry>>,
+);
+
 /// A pane's search: its mode, the walk and what it found. The search ends with
 /// [`Search::end`], which drops all of it at once.
 pub(crate) struct Search {
     // Wall layout keys use the relative path to distinguish identical basenames.
-    pub(super) wall_entries: Option<(
-        std::sync::Weak<Vec<Arc<SearchHit>>>,
-        Arc<Vec<arke_core::Entry>>,
-    )>,
+    pub(super) wall_entries: Option<WallEntries>,
     /// Walks the folders below the root and reports results.
     pub(super) service: SearchService,
     /// The filter box is in search mode (subfolders or this PC).

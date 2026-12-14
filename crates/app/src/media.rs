@@ -389,24 +389,9 @@ impl MediaKey {
                 px,
             });
         }
-        // A design file's own thumbnail (#365), until it turns out to have none: then its type's
-        // icon, below. Without thumbnails (Details) that icon at once.
+        // Design and camera raw files fall back to the type icon if no preview was found.
         if let Some(px) = thumbnail_px
-            && can_design_thumbnail(entry)
-            && !has_no_preview(&path, entry)
-        {
-            return Some(Self {
-                path,
-                modified: entry.modified,
-                size: entry.size,
-                kind: MediaKind::Thumbnail,
-                px,
-            });
-        }
-        // A camera raw file's own preview (#333), until it turns out to carry none this can show:
-        // then its type's icon, below.
-        if let Some(px) = thumbnail_px
-            && can_raw_thumbnail(entry)
+            && (can_design_thumbnail(entry) || can_raw_thumbnail(entry))
             && !has_no_preview(&path, entry)
         {
             return Some(Self {

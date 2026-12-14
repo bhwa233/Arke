@@ -48,7 +48,7 @@ fn entering_an_empty_folder_keeps_the_clicked_row_in_place(cx: &mut TestAppConte
         crate::settings::Density::Standard,
     ] {
         cx.update(|_, cx| {
-            SettingsStore::global(cx).update(cx, |s, cx| s.update(|st| st.density = density, cx))
+            SettingsStore::global(cx).update(cx, |s, cx| s.update(|st| st.density = density, cx));
         });
         redraw(cx);
         let current = cx.debug_bounds("row-0").unwrap();
@@ -57,11 +57,11 @@ fn entering_an_empty_folder_keeps_the_clicked_row_in_place(cx: &mut TestAppConte
         assert_eq!(current.top(), parent.top());
     }
     cx.update(|_, cx| {
-        SettingsStore::global(cx).update(cx, |s, cx| s.update(|st| st.show_checkboxes = true, cx))
+        SettingsStore::global(cx).update(cx, |s, cx| s.update(|st| st.show_checkboxes = true, cx));
     });
     redraw(cx);
     view.update(cx, |v, _| {
-        v.set_list_scroll_for_test(v.list_scroll_max_for_test().y)
+        v.set_list_scroll_for_test(v.list_scroll_max_for_test().y);
     });
     redraw(cx);
     let before = cx.debug_bounds("row-80").unwrap();

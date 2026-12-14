@@ -341,8 +341,6 @@ impl WorkspaceStore {
         }
     }
 
-    /// The app-wide list if it was set up, for what can't create it (drawing, building a menu).
-
     pub(crate) const fn workspaces(&self) -> &Workspaces {
         &self.workspaces
     }
