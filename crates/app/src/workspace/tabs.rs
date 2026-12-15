@@ -224,13 +224,11 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> usize {
-        let group = self.active_group();
         let pane = self.make_pane(path, None, Instant::now(), window, cx);
         // A new tab takes its share again.
         self.release_tab_widths();
         let at = at.clamp(self.pinned_count(), self.tabs.len());
-        let mut tab = Tab::new(pane);
-        tab.group = group;
+        let tab = Tab::new(pane);
         self.tabs.insert(at, tab);
         if activate {
             self.activate(at, window, cx);

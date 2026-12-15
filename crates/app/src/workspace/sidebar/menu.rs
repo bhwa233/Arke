@@ -110,6 +110,7 @@ pub(super) const fn menu_glyph(action: &SidebarAction) -> Option<Icon> {
         A::OpenSettings => Icon::Settings,
         A::SetSidebarPeek(_) => Icon::Sidebar,
         A::ToggleFollow(true) | A::FavoritesAsList(true) => Icon::Check,
+        A::Deck(_, action) => return Some(action.icon()),
         A::Layout(action) => return action.glyph(),
         // The saved workspaces under "Save tabs as workspace…" are a list of names, set in under
         // its icon.
@@ -207,6 +208,7 @@ fn access_name(label: &str, action: &SidebarAction) -> Option<&'static str> {
         | A::MoreWorkspaces
         | A::OpenCommandPalette
         | A::TabsToSide
+        | A::Deck(..)
         | A::Layout(_) => return None,
     })
 }
@@ -303,6 +305,7 @@ const fn menu_group(action: &SidebarAction) -> u8 {
         A::OpenCommandPalette | A::TabsToSide => 18,
         // Saving the tabs as a workspace, and the saved ones to open.
         A::SaveWorkspace | A::OpenWorkspace { .. } | A::MoreWorkspaces => 19,
+        A::Deck(_, action) => action.section(),
         A::Layout(action) => 20 + action.group(),
     }
 }
@@ -1659,7 +1662,7 @@ impl Workspace {
                 SidebarAction::CloseSide(ix),
             ));
         } else if folder_tab {
-            if self.groups.layout.groups().len() < crate::workspace::groups::MAX_GROUPS {
+            {
                 let right = crate::workspace::groups::Direction::Right;
                 items.push(row(right.split_label(), SidebarAction::SplitTab(ix, right)));
             }

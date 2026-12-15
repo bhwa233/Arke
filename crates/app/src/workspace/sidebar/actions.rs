@@ -299,6 +299,7 @@ impl Workspace {
             SidebarAction::MoveGroup(group, direction) => {
                 self.move_group(group, direction, window, cx);
             }
+            SidebarAction::Deck(number, action) => self.deck_action(number, action, window, cx),
             SidebarAction::CloseGroup(group) => self.close_group(group, window, cx),
             SidebarAction::GroupInNewWindow { group, move_tabs } => {
                 self.group_in_new_window(group, move_tabs, window, cx);

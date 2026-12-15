@@ -598,6 +598,10 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
+        // In a split, group_content renders Home inside its own pane.
+        if self.groups.layout.is_split() {
+            return None;
+        }
         let page = self.home_here()?;
         // The search box, where a folder's is (#559).
         let search = page.view.read(cx).search_box();

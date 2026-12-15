@@ -131,6 +131,7 @@ pub(super) enum SidebarAction {
     MoveTab(usize, super::groups::Direction),
     MoveGroup(super::groups::GroupId, super::groups::Direction),
     CloseGroup(super::groups::GroupId),
+    Deck(usize, super::groups::DeckAction),
     GroupInNewWindow {
         group: super::groups::GroupId,
         move_tabs: bool,
@@ -398,7 +399,7 @@ impl TabRow {
 #[derive(Clone, Default)]
 pub(super) struct TabsSnapshot {
     pub(super) rows: Vec<TabRow>,
-    pub(super) groups: Vec<(super::groups::GroupId, Vec<usize>)>,
+    pub(super) groups: Vec<(super::groups::Deck, Vec<usize>)>,
     /// The active tab.
     pub(super) active: usize,
     /// The tab being dragged (`TabDrag::tab`).
@@ -633,7 +634,7 @@ impl Sidebar {
     pub(crate) fn tab_rename_input(&self, id: u64) -> Option<Entity<TextInput>> {
         self.tab_rename
             .as_ref()
-            .filter(|r| r.id == id)
+            .filter(|r| r.deck.is_none() && r.id == id)
             .map(|r| r.input.clone())
     }
 
@@ -1038,24 +1039,21 @@ impl Workspace {
         }
         let tabs = TabsSnapshot {
             rows,
-            groups: if self.groups.layout.is_split() {
-                self.groups
-                    .layout
-                    .groups()
-                    .into_iter()
-                    .map(|group| {
-                        let tabs = self
-                            .tabs
-                            .iter()
-                            .enumerate()
-                            .filter_map(|(index, tab)| (tab.group == group).then_some(index))
-                            .collect();
-                        (group, tabs)
-                    })
-                    .collect()
-            } else {
-                Vec::new()
-            },
+            groups: self
+                .groups
+                .decks
+                .iter()
+                .filter(|d| d.layout.is_split())
+                .map(|d| {
+                    let members = d
+                        .layout
+                        .groups()
+                        .iter()
+                        .filter_map(|id| self.tabs.iter().position(|t| t.id == *id))
+                        .collect();
+                    (d.clone(), members)
+                })
+                .collect(),
             active: self.active,
             dragged: self.tab_drag.tab,
             reorder: Rc::clone(&self.tab_drag.tabs),

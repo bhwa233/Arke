@@ -27,21 +27,6 @@ impl Sidebar {
     /// switched to with keys), and again when the list changes height. Only as far as needed: a
     /// tab already in view stays where it is. Uses last frame's layout, like the tab strip on top.
     pub(super) fn reveal_tab(&self, active: usize) {
-        let groups = &self.props.tabs.groups;
-        let active = if groups.is_empty() {
-            active
-        } else {
-            let mut start = 0;
-            let mut row = None;
-            for (_, group) in groups {
-                if let Some(position) = group.iter().position(|&index| index == active) {
-                    row = Some(start + 1 + position);
-                    break;
-                }
-                start += group.len() + 1;
-            }
-            row.unwrap_or(active)
-        };
         let scroll = &self.tabs_scroll;
         let reveal = (active, scroll.bounds().size.height);
         if self.tabs_revealed.get() == Some(reveal) || reveal.1 <= px(0.) {
@@ -70,7 +55,7 @@ impl Sidebar {
             && count >= 2
             && room.is_some_and(|room| {
                 // The space under the last tab keeps its own least height (`tab-list-end`).
-                let list = room - theme::s_32();
+                let list = room - theme::s_32() - theme::h_ctl();
                 list < pitch * 2. && list < pitch * count as f32
             });
         if self.tabs_stacked.replace(stacked) != stacked {
@@ -337,7 +322,399 @@ impl Workspace {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum ListItem {
+    Deck(usize),
+    Tab(u64),
+}
+
+#[derive(Clone)]
+pub(super) struct DraggedDeck {
+    pub(super) number: usize,
+    label: String,
+}
+
+impl gpui::Render for DraggedDeck {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .bg(theme::paper())
+            .rounded(theme::r_4())
+            .px(theme::s_8())
+            .py(theme::s_4())
+            .text_color(theme::text())
+            .child(self.label.clone())
+    }
+}
+
+impl Workspace {
+    pub(super) fn move_deck(
+        &mut self,
+        n: usize,
+        target: Option<ListItem>,
+        after: bool,
+        cx: &mut Context<Self>,
+    ) {
+        self.reorder_sidebar(ListItem::Deck(n), target, after, cx);
+    }
+
+    fn reorder_sidebar(
+        &mut self,
+        item: ListItem,
+        target: Option<ListItem>,
+        after: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if Some(item) == target {
+            return;
+        }
+        let mut order: Vec<_> = self
+            .tabs
+            .iter()
+            .filter(|t| t.group == super::super::groups::FIRST_GROUP)
+            .map(|t| ListItem::Tab(t.id))
+            .collect();
+        for (offset, deck) in self
+            .groups
+            .decks
+            .iter()
+            .filter(|d| d.layout.is_split())
+            .enumerate()
+        {
+            order.insert(
+                (deck.preceding + offset).min(order.len()),
+                ListItem::Deck(deck.number),
+            );
+        }
+        let Some(from) = order.iter().position(|&entry| entry == item) else {
+            return;
+        };
+        order.remove(from);
+        let at = target
+            .and_then(|key| order.iter().position(|&entry| entry == key))
+            .map_or(order.len(), |ix| ix + usize::from(after));
+        order.insert(at, item);
+        let mut preceding = 0;
+        for entry in &order {
+            match *entry {
+                ListItem::Tab(_) => preceding += 1,
+                ListItem::Deck(n) => {
+                    if let Some(d) = self
+                        .groups
+                        .decks
+                        .iter_mut()
+                        .find(|d| d.layout.is_split() && d.number == n)
+                    {
+                        d.preceding = preceding;
+                    }
+                }
+            }
+        }
+        self.groups
+            .decks
+            .sort_by_key(|d| order.iter().position(|&v| v == ListItem::Deck(d.number)));
+        if let ListItem::Tab(id) = item {
+            let singles: Vec<_> = self
+                .tabs
+                .iter()
+                .enumerate()
+                .filter_map(|(ix, t)| (t.group == super::super::groups::FIRST_GROUP).then_some(ix))
+                .collect();
+            let pos = order[..at]
+                .iter()
+                .filter(|e| matches!(e, ListItem::Tab(_)))
+                .count();
+            if let Some(ix) = self.tabs.iter().position(|t| t.id == id) {
+                self.move_tab(ix, singles[pos], cx);
+            }
+        }
+        cx.notify();
+    }
+}
+
 impl Sidebar {
+    pub(super) fn ordered_tab_rows(&self, cx: &mut Context<Self>) -> (Vec<AnyElement>, usize) {
+        let tabs = &self.props.tabs;
+        let mut rows = Vec::new();
+        let mut active = 0;
+        let mut groups = tabs.groups.iter().peekable();
+        let singles = (0..tabs.rows.len())
+            .filter(|ix| !tabs.groups.iter().any(|(_, members)| members.contains(ix)));
+        for (pos, ix) in singles.map(Some).chain([None]).enumerate() {
+            while let Some((deck, members)) =
+                groups.next_if(|(d, _)| ix.is_none() || d.preceding <= pos)
+            {
+                let colors = crate::tags::TagColor::ALL;
+                let color = colors[(deck.number - 1) % colors.len()].color();
+                if members.contains(&tabs.active) {
+                    active = rows.len();
+                }
+                let heading = self.deck_heading(deck, members.len(), color);
+                let target = ListItem::Deck(deck.number);
+                rows.push(self.order_slot(heading, target, true, cx));
+                if !deck.collapsed {
+                    for &child in members {
+                        if child == tabs.active {
+                            active = rows.len();
+                        }
+                        let row = div()
+                            .ml(theme::s_8())
+                            .border_l_2()
+                            .border_color(color)
+                            .pl(theme::s_4())
+                            .child(self.render_tab(child, false, cx))
+                            .into_any_element();
+                        rows.push(self.order_slot(row, target, false, cx));
+                    }
+                }
+            }
+            if let Some(ix) = ix {
+                if ix == tabs.active {
+                    active = rows.len();
+                }
+                let row = self.render_tab(ix, false, cx);
+                rows.push(if tabs.groups.is_empty() {
+                    row
+                } else {
+                    self.order_slot(row, ListItem::Tab(tabs.rows[ix].id), false, cx)
+                });
+            }
+        }
+        (rows, active)
+    }
+
+    fn order_slot(&self, row: AnyElement, target: ListItem, header: bool, cx: &App) -> AnyElement {
+        let tabs = &self.props.tabs;
+        let single = tabs
+            .dragged
+            .is_some_and(|ix| !tabs.groups.iter().any(|(_, g)| g.contains(&ix)));
+        let edges = cx.has_active_drag() && (tabs.dragged.is_none() || single);
+        div()
+            .relative()
+            .flex_none()
+            .child(row)
+            .when(edges, |d| {
+                d.children([false, true].map(|after| {
+                    let zone = div()
+                        .absolute()
+                        .left_0()
+                        .right_0()
+                        .when(after, |s| s.bottom_0().border_b_2())
+                        .when(!after, |s| s.top_0().border_t_2())
+                        .border_color(gpui::transparent_black())
+                        .h(gpui::relative(
+                            if single && matches!(target, ListItem::Deck(_)) {
+                                0.25
+                            } else {
+                                0.5
+                            },
+                        ))
+                        .drag_over::<DraggedDeck>(|s, _, _, _| s.border_color(theme::signal()))
+                        .on_drop(self.on_window(move |ws, drag: &DraggedDeck, _, cx| {
+                            cx.stop_propagation();
+                            ws.move_deck(drag.number, Some(target), after, cx);
+                        }));
+                    zone.when(
+                        single && (header || matches!(target, ListItem::Tab(_))),
+                        |z| {
+                            z.drag_over::<DraggedTab>(|s, _, _, _| s.border_color(theme::signal()))
+                                .on_drop(self.on_window(move |ws, _: &DraggedTab, window, cx| {
+                                    cx.stop_propagation();
+                                    if let Some(ix) = ws.tab_drag.tab.take() {
+                                        let id = ws.tabs[ix].id;
+                                        ws.tab_drag.tabs.settle(id, window.mouse_position(), 1.);
+                                        ws.reorder_sidebar(
+                                            ListItem::Tab(id),
+                                            Some(target),
+                                            after,
+                                            cx,
+                                        );
+                                    }
+                                }))
+                        },
+                    )
+                }))
+            })
+            .into_any_element()
+    }
+
+    pub(super) fn new_home_row(&self) -> AnyElement {
+        let title = t!("sidebar.new_tab").into_owned();
+        div()
+            .id("new-home-tab")
+            .debug_selector(|| "new-home-tab".to_owned())
+            .a11y(gpui::Role::Button, title.clone())
+            .h(theme::h_ctl())
+            .flex_none()
+            .flex()
+            .items_center()
+            .gap(theme::s_8())
+            .px(theme::s_8())
+            .rounded(theme::r_4())
+            .cursor_pointer()
+            .hover(|s| s.bg(theme::wash_strong()))
+            .child(svg().path(Icon::Plus.path()).size(theme::icon_sm()))
+            .child(div().flex_1().min_w_0().truncate().child(title))
+            .child(
+                div()
+                    .text_size(theme::fs_12())
+                    .text_color(theme::text_muted())
+                    .child("Ctrl+T"),
+            )
+            .on_click(
+                self.on_window(|this, _: &ClickEvent, window, cx| this.open_home_tab(window, cx)),
+            )
+            .into_any_element()
+    }
+
+    pub(super) fn deck_heading(
+        &self,
+        deck: &super::super::groups::Deck,
+        count: usize,
+        color: gpui::Rgba,
+    ) -> AnyElement {
+        let n = deck.number;
+        let name = deck.title();
+        let collapsed = deck.collapsed;
+        let label = if collapsed {
+            format!("{name} ({count})")
+        } else {
+            name
+        };
+        let (title, fold) = self.deck_label(n, label, collapsed, color);
+        div()
+            .id(("deck", n))
+            .when(
+                self.props.tabs.dragged.is_some_and(|ix| {
+                    !self
+                        .props
+                        .tabs
+                        .groups
+                        .iter()
+                        .any(|(_, members)| members.contains(&ix))
+                }),
+                |row| {
+                    row.drag_over::<DraggedTab>(move |s, _, _, _| s.bg(theme::tag_wash(color)))
+                        .on_drop(self.on_window(move |this, _: &DraggedTab, window, cx| {
+                            cx.stop_propagation();
+                            this.drop_on_deck(n, window, cx);
+                        }))
+                },
+            )
+            .on_mouse_down(
+                MouseButton::Right,
+                self.on_window(move |this, event: &MouseDownEvent, _, cx| {
+                    this.deck_menu(n, event.position, cx);
+                }),
+            )
+            .debug_selector(move || format!("sidebar-tab-group-{}", n - 1))
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(theme::s_4())
+            .h(theme::h_ctl())
+            .rounded(theme::r_4())
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .items_center()
+                    .rounded(theme::r_4())
+                    .bg(theme::tag_wash(color))
+                    .child(
+                        div()
+                            .id(("deck-fold", n))
+                            .debug_selector(move || format!("deck-fold-{n}"))
+                            .cursor_pointer()
+                            .p(theme::s_4())
+                            .child(fold)
+                            .on_click(self.on_window(move |this, _: &ClickEvent, _, cx| {
+                                if let Some(d) = this
+                                    .groups
+                                    .decks
+                                    .iter_mut()
+                                    .find(|d| d.number == n && d.layout.is_split())
+                                {
+                                    d.collapsed = !d.collapsed;
+                                    cx.notify();
+                                }
+                            })),
+                    )
+                    .child(title),
+            )
+            .child(
+                IconButton::new(
+                    ("deck-add", n),
+                    Icon::Plus,
+                    t!("sidebar.new_tab").into_owned(),
+                )
+                .size(IconButtonSize::Compact)
+                .into_div()
+                .debug_selector(move || format!("deck-add-{n}"))
+                .on_click(self.on_window(move |this, _: &ClickEvent, window, cx| {
+                    this.add_deck_home(n, window, cx);
+                }))
+                .tooltip_below(t!("sidebar.new_tab").into_owned()),
+            )
+            .child(
+                IconButton::new(
+                    ("deck-edit", n),
+                    Icon::Rename,
+                    t!("menu.rename").into_owned(),
+                )
+                .size(IconButtonSize::Compact)
+                .into_div()
+                .debug_selector(move || format!("deck-edit-{n}"))
+                .on_click(self.on_window(move |this, _: &ClickEvent, window, cx| {
+                    this.rename_deck(n, window, cx);
+                }))
+                .tooltip_below(t!("menu.rename").into_owned()),
+            )
+            .into_any_element()
+    }
+
+    fn deck_label(
+        &self,
+        n: usize,
+        label: String,
+        collapsed: bool,
+        color: gpui::Rgba,
+    ) -> (AnyElement, gpui::Svg) {
+        let edit = self.tab_rename.as_ref().filter(|r| r.deck == Some(n));
+        let title = if let Some(edit) = edit {
+            crate::place_names::rename_box(edit.input.clone())
+        } else {
+            div()
+                .id(("deck-select", n))
+                .on_drag(
+                    DraggedDeck {
+                        number: n,
+                        label: label.clone(),
+                    },
+                    |drag, _, _, cx| cx.new(|_| drag.clone()),
+                )
+                .a11y(gpui::Role::Button, label.clone())
+                .debug_selector(move || format!("deck-select-{n}"))
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .cursor_pointer()
+                .child(label)
+                .on_click(self.on_window(move |this, _: &ClickEvent, window, cx| {
+                    this.select_deck(n, window, cx);
+                }))
+                .into_any_element()
+        };
+        let fold = svg()
+            .path(Icon::ChevronRight.path())
+            .size(theme::icon_sm())
+            .text_color(color)
+            .when(!collapsed, |s| {
+                s.with_transformation(gpui::Transformation::rotate(gpui::percentage(0.25)))
+            });
+        (title, fold)
+    }
+
     /// "+" in the Tabs heading, beside the workspaces and layout buttons: Ctrl+T's "go to" (#301).
     /// It used to be a row of its own above the tabs.
     pub(super) fn new_tab_button(&self) -> Stateful<Div> {

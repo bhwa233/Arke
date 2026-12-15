@@ -306,10 +306,7 @@ fn new_tab_sits_in_the_tabs_heading(cx: &mut TestAppContext) {
     cx.simulate_mouse_down(plus.center(), MouseButton::Left, Modifiers::none());
     cx.simulate_mouse_up(plus.center(), MouseButton::Left, Modifiers::none());
     cx.run_until_parked();
-    assert!(
-        ws.update(cx, |ws, _| ws.palette.open.is_some()),
-        "the + opens the go-to box"
-    );
+    assert_eq!(shown_page(cx), Some(t!("home.title").into_owned()));
 }
 
 #[gpui::test]
@@ -496,6 +493,9 @@ fn saved_workspaces_save_open_and_show_in_ctrl_t(cx: &mut TestAppContext) {
         .unwrap();
 
     // Ctrl+T lists it by name and selecting it opens another independent window.
+    change(cx, |s| {
+        s.new_tab = crate::settings::NewTabAction::GoToFolder;
+    });
     cx.simulate_keystrokes("ctrl-t");
     cx.run_until_parked();
     let palette = ws
@@ -686,6 +686,7 @@ fn the_workspace_name_comes_back_with_the_session(cx: &mut TestAppContext) {
         });
     });
     let session = Session {
+        decks: Vec::new(),
         tabs: vec![tab(r"C:\p"), tab(r"C:\q"), tab(r"C:\r")],
         active: 0,
         groups: None,
@@ -2237,7 +2238,10 @@ fn ctrl_b_slides_the_sidebar(cx: &mut TestAppContext) {
     crate::motion::force_for_test(false);
 }
 
-fn change(cx: &mut VisualTestContext, f: impl FnOnce(&mut crate::settings::Settings) + 'static) {
+pub(super) fn change(
+    cx: &mut VisualTestContext,
+    f: impl FnOnce(&mut crate::settings::Settings) + 'static,
+) {
     cx.update(|_, cx| {
         crate::settings::SettingsStore::global(cx).update(cx, |s, cx| s.update(f, cx));
     });
@@ -3116,7 +3120,10 @@ fn ctrl_t_does_what_settings_say(cx: &mut TestAppContext) {
     let first = ws.update(cx, |ws, _| ws.active_view().clone());
     wait_until(cx, &first, "load", loaded(r"C:\a"));
 
-    // Default: the Go to folder box.
+    // Explicitly request the Go to folder box.
+    change(cx, |s| {
+        s.new_tab = crate::settings::NewTabAction::GoToFolder;
+    });
     cx.simulate_keystrokes("ctrl-t");
     cx.run_until_parked();
     assert!(ws.update(cx, |ws, _| ws.palette.open.is_some()));
@@ -3840,9 +3847,9 @@ fn build_four_pane_layout(ws: &Entity<Workspace>, cx: &mut VisualTestContext) ->
 
 /// Horizontal multi-pane shows the Workspaces button and label once in the title row (vertical
 /// multi-pane keeps it in the sidebar only), counts split panes in the panel row, and restores a
-/// four-pane layout strictly into a new window while leaving the original window's edits alone.
+/// four-pane layout in the same window without replacing existing tabs.
 #[gpui::test]
-fn multi_pane_workspace_entry_and_four_pane_new_window_restore(cx: &mut TestAppContext) {
+fn multi_pane_workspace_opens_as_a_separate_deck(cx: &mut TestAppContext) {
     let fs = folders(&[
         r"C:\Downloads",
         r"C:\Arke",
@@ -3888,7 +3895,6 @@ fn multi_pane_workspace_entry_and_four_pane_new_window_restore(cx: &mut TestAppC
     cx.simulate_click(new_item.center(), gpui::Modifiers::none());
     cx.run_until_parked();
     assert!(workspaces_panel_shown(cx), "new workspace opens panel");
-    let expected_snapshot = ws.update(cx, |ws, cx| ws.session_snapshot(cx));
     save_workspace_as(cx, "FourPane");
 
     // The saved workspace name shows in the title-row dropdown button and screen reader tab list.
@@ -3899,7 +3905,7 @@ fn multi_pane_workspace_entry_and_four_pane_new_window_restore(cx: &mut TestAppC
     assert!(label_bounds.center().x < title_bounds.center().x);
     assert_eq!(shown_workspace(cx).as_deref(), Some("FourPane"));
 
-    // Mutate the original window, then open FourPane directly from the dropdown into a new window.
+    // Change the live layout and open the saved snapshot as a new group.
     drag_divider(cx, "group-divider-1", 220.);
     ws.update_in(cx, |ws, window, cx| ws.activate(4, window, cx));
     right_bottom.update(cx, |e, cx| e.navigate(p(r"C:\Changed"), NavKind::New, cx));
@@ -3917,27 +3923,16 @@ fn multi_pane_workspace_entry_and_four_pane_new_window_restore(cx: &mut TestAppC
     cx.run_until_parked();
     assert!(cx.debug_bounds("workspaces-dropdown").is_none());
 
-    let windows = workspace_windows(cx);
-    assert_eq!(windows.len(), 2, "restored in a new window");
+    assert_eq!(workspace_windows(cx).len(), 1);
     ws.update(cx, |ws, cx| {
-        assert_eq!(ws.active, 4);
-        assert_eq!(
-            ws.active_view().read(cx).display_path(),
-            Some(Path::new(r"C:\Changed"))
-        );
+        let snap = ws.session_snapshot(cx);
+        assert_eq!(snap.decks.len(), 2);
+        assert_eq!(snap.tabs.len(), 9);
+        assert_eq!(snap.tabs[4].panes, [p(r"C:\Changed")]);
+        assert_eq!(snap.tabs[8].panes, [p(r"C:\RightBottom")]);
+        assert_eq!(snap.groups.unwrap().groups.len(), 4);
+        assert_eq!(snap.workspace.unwrap().name, "FourPane");
     });
-    windows[1]
-        .update(cx, |restored, _, cx| {
-            let snap = restored.session_snapshot(cx);
-            assert_eq!(snap.tabs, expected_snapshot.tabs);
-            assert_eq!(snap.groups, expected_snapshot.groups);
-            assert_eq!(snap.active, expected_snapshot.active);
-            assert_eq!(
-                snap.workspace.as_ref().map(|w| w.name.as_str()),
-                Some("FourPane")
-            );
-        })
-        .unwrap();
 }
 
 /// An offline/unreachable path stays in its original pane with its target path and failed state,
@@ -3964,6 +3959,7 @@ fn saved_workspace_keeps_offline_path_in_its_pane(cx: &mut TestAppContext) {
         other: serde_json::Map::new(),
     };
     let session = crate::settings::Session {
+        decks: Vec::new(),
         tabs: vec![tab(p(r"C:\Local")), tab(offline.clone())],
         active: 0,
         groups: Some(SessionGroups {
@@ -4270,6 +4266,7 @@ fn restored_pinned_tabs_are_locked(cx: &mut TestAppContext) {
         other: serde_json::Map::new(),
     };
     let session = Session {
+        decks: Vec::new(),
         groups: None,
         workspace: None,
         tabs: vec![tab(r"C:\p", true), tab(r"C:\q", false)],
@@ -4555,6 +4552,7 @@ fn session_restore_brings_back_several_home_tabs(cx: &mut TestAppContext) {
         other: serde_json::Map::new(),
     };
     let session = Session {
+        decks: Vec::new(),
         groups: None,
         workspace: None,
         tabs: vec![tab(r"C:\p", true), tab(r"C:\q", true), tab(r"C:\r", false)],
@@ -4615,6 +4613,7 @@ fn session_restore_brings_back_settings_and_recycle_bin_tabs(cx: &mut TestAppCon
         other: serde_json::Map::new(),
     };
     let session = Session {
+        decks: Vec::new(),
         groups: None,
         workspace: None,
         tabs: vec![

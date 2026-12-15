@@ -18,6 +18,7 @@ fn restores_last_session_tabs(cx: &mut TestAppContext) {
         crate::workspace::bind_keys(cx);
     });
     let session = Session {
+        decks: Vec::new(),
         groups: None,
         workspace: None,
         tabs: vec![
@@ -88,7 +89,9 @@ fn restores_last_session_tabs(cx: &mut TestAppContext) {
         );
         let snapshot = ws.session_snapshot(cx);
         let groups = snapshot.groups.unwrap();
-        assert_eq!(groups.groups[0].tabs, [0, 1]);
+        assert_eq!(groups.groups[0].tabs, [1]);
+        assert!(snapshot.decks[0].layout.contains_tab(1));
+        assert!(snapshot.decks[0].layout.contains_tab(2));
         assert_eq!(groups.groups[0].active, 1);
         assert_eq!(groups.groups[1].tabs, [2]);
         assert!(groups.synced);
@@ -115,6 +118,7 @@ fn restores_home_from_the_last_session(cx: &mut TestAppContext) {
         crate::workspace::bind_keys(cx);
     });
     let session = Session {
+        decks: Vec::new(),
         groups: None,
         workspace: None,
         tabs: vec![SessionTab {
@@ -199,6 +203,7 @@ fn the_cold_start_is_timed_on_the_tab_shown(cx: &mut TestAppContext) {
     fs.insert_many(r"C:\a", 3);
     fs.insert_many(r"C:\b", 4);
     let session = crate::settings::Session {
+        decks: Vec::new(),
         groups: None,
         workspace: None,
         tabs: vec![saved_tab(r"C:\a", false), saved_tab(r"C:\b", false)],
@@ -229,6 +234,7 @@ fn a_folder_under_home_is_not_a_cold_start(cx: &mut TestAppContext) {
     let fs = FakeFs::new();
     fs.insert_many(r"C:\a", 3);
     let session = crate::settings::Session {
+        decks: Vec::new(),
         groups: None,
         workspace: None,
         tabs: vec![saved_tab(r"C:\a", true)],
@@ -252,6 +258,7 @@ fn a_later_folder_is_not_the_cold_starts_listing(cx: &mut TestAppContext) {
     fs.insert_many(r"C:\b", 4);
     fs.hang(r"C:\a");
     let session = crate::settings::Session {
+        decks: Vec::new(),
         groups: None,
         workspace: None,
         tabs: vec![saved_tab(r"C:\a", false)],
@@ -284,6 +291,7 @@ fn a_window_opened_on_request_is_timed_from_the_request(cx: &mut TestAppContext)
     let fs = FakeFs::new();
     fs.insert_many(r"C:\a", 3);
     let session = crate::settings::Session {
+        decks: Vec::new(),
         groups: None,
         workspace: None,
         tabs: vec![saved_tab(r"C:\a", false)],

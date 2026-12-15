@@ -14,7 +14,7 @@ use rust_i18n::t;
 
 use super::Sidebar;
 use super::sections::{section_id, section_label, section_rule};
-use super::tabs::tab_layout_button;
+use super::tabs::{DraggedDeck, tab_layout_button};
 use crate::a11y::A11yExt as _;
 use crate::assets::Icon;
 use crate::explorer::drop_policy::Target as DropTarget;
@@ -674,36 +674,9 @@ impl Sidebar {
             let tabs = &self.props.tabs;
             let active = tabs.rows.get(tabs.active).map(|t| t.id);
             self.tabs_glide.target(active.as_ref());
-            let mut rows = Vec::new();
-            if tabs.groups.is_empty() {
-                rows.extend((0..tabs.rows.len()).map(|ix| self.render_tab(ix, false, cx)));
-            } else {
-                for (index, (group, tabs)) in tabs.groups.iter().enumerate() {
-                    let Some(&first) = tabs.first() else {
-                        continue;
-                    };
-                    let title =
-                        gpui::SharedString::from(t!("groups.title", n = index + 1).into_owned());
-                    rows.push(
-                        Workspace::group_drag_handle(
-                            self.workspace.clone(),
-                            *group,
-                            first,
-                            title.clone(),
-                        )
-                        .debug_selector(|| format!("sidebar-tab-group-{group}"))
-                        .px(theme::s_8())
-                        .pt(theme::s_4())
-                        .text_size(theme::fs_12())
-                        .text_color(theme::text_muted())
-                        .child(title)
-                        .into_any_element(),
-                    );
-                    rows.extend(tabs.iter().map(|&ix| self.render_tab(ix, false, cx)));
-                }
-            }
+            let (rows, active_row) = self.ordered_tab_rows(cx);
             let tab_count = tabs.rows.len();
-            self.reveal_tab(tabs.active);
+            self.reveal_tab(active_row);
             sidebar.child(
                 scrolling_over(
                     Some(self.tabs_glide.layer(self.tabs_scroll.clone())),
@@ -717,7 +690,8 @@ impl Sidebar {
                         .flex_col()
                         .gap(theme::s_2())
                         // Dropping in the gaps between tabs moves the tab to the end.
-                        .on_drop(self.on_window(Workspace::drop_tab_at_end)),
+                        .on_drop(self.on_window(|ws, drag:&DraggedDeck,_,cx|ws.move_deck(drag.number,None,false,cx)))
+                    .on_drop(self.on_window(Workspace::drop_tab_at_end)),
                     rows,
                     &self.tabs_scroll,
                     // Keeps a tab in view however short the window gets.
@@ -746,11 +720,13 @@ impl Sidebar {
                 ),
             )
         };
+        let sidebar = sidebar.child(self.new_home_row());
         // Dropping in the empty space below the last tab moves it to the end. With sections below
         // the tabs it is a strip: the room left over goes under them (#1091).
         let sidebar = sidebar.child(
             div()
                 .id("tab-list-end")
+            .on_drop(self.on_window(|ws, drag:&DraggedDeck,_,cx|ws.move_deck(drag.number,None,false,cx)))
                 .debug_selector(|| "tab-list-end".to_owned())
                 .relative()
                 .child(super::super::tabmove::area_recorder(

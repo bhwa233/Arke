@@ -24,7 +24,7 @@ use gpui::{
 };
 use rust_i18n::t;
 
-use super::{Tab, Workspace};
+use super::Workspace;
 use crate::a11y::A11yExt as _;
 use crate::assets::Icon;
 use crate::explorer::Explorer;
@@ -432,7 +432,7 @@ impl Workspace {
             }
             this.saved.panel = None;
             match event {
-                PanelEvent::Open(name) => this.open_saved_workspace(name, cx),
+                PanelEvent::Open(name) => this.open_workspace_in_place(name, window, cx),
                 PanelEvent::Saved(name) => {
                     this.saved.shown = Some(ShownWorkspace {
                         name: name.clone(),
@@ -529,6 +529,18 @@ impl Workspace {
         });
     }
 
+    pub(super) fn update_deck_template(&mut self, name: &str, cx: &mut Context<Self>) {
+        let session = self.workspace_snapshot(cx);
+        let before = WorkspaceStore::global(cx).update(cx, |store, cx| {
+            let old = store.workspaces().get(name).cloned()?;
+            store.update(|w| w.save_session(name, session), cx).ok()?;
+            Some(old)
+        });
+        if let Some(old) = before {
+            self.offer_update_undo(old, cx);
+        }
+    }
+
     pub(crate) fn open_workspace_in_place(
         &mut self,
         name: &str,
@@ -540,74 +552,71 @@ impl Workspace {
             .workspaces()
             .get(name)
             .cloned();
-        let Some(saved) = saved.filter(|w| !w.tabs.is_empty()) else {
+        let Some((_, mut session)) = saved.and_then(session_from_saved) else {
             return;
         };
-        if self.groups.layout.is_split() || saved.groups.is_some() {
-            self.open_saved_workspace(name, cx);
+        if let Some(deck) = self
+            .groups
+            .decks
+            .iter()
+            .find(|d| d.source.as_deref() == Some(name))
+            && let Some(ix) = self.tabs.iter().position(|t| t.id == deck.active)
+        {
+            self.activate(ix, window, cx);
             return;
         }
-        let replaced: Vec<u64> = self
-            .tabs
-            .iter()
-            .filter(|t| !t.pinned)
-            .map(|t| t.id)
-            .collect();
-        let pinned: Vec<(u64, Vec<PathBuf>)> = self
-            .tabs
-            .iter()
-            .filter(|t| t.pinned)
-            .map(|t| (t.id, tab_paths(t, cx)))
-            .collect();
-        let mut active = None;
-        let mut first = None;
-        let mut opened = Vec::with_capacity(saved.tabs.len());
-        for (ix, tab) in saved.tabs.iter().enumerate() {
-            // The same folders in another spelling (`C:\Work` and `c:\work\`) are the same tab.
-            let already = tab
-                .pinned
-                .then(|| {
-                    pinned.iter().find(|(_, p)| {
-                        p.len() == tab.panes.len()
-                            && p.iter()
-                                .zip(&tab.panes)
-                                .all(|(a, b)| crate::explorer::same_folder(a, b))
-                    })
+        session.migrate_groups();
+        let mut opened = Vec::new();
+        for tab in &session.tabs {
+            let pinned = self
+                .tabs
+                .iter()
+                .find(|t| {
+                    tab.pinned
+                        && t.pinned
+                        && t.group == super::groups::FIRST_GROUP
+                        && !opened.contains(&t.id)
+                        && t.panes.len() == tab.panes.len()
+                        && t.panes.iter().zip(&tab.panes).all(|(pane, path)| {
+                            pane.view
+                                .read(cx)
+                                .display_path()
+                                .is_some_and(|p| crate::explorer::same_folder(p, path))
+                        })
                 })
-                .flatten();
-            let id = match already {
-                Some((id, _)) => *id,
-                None => match self.open_saved_tab(tab, window, cx) {
-                    Some(id) => id,
-                    None => continue,
-                },
-            };
-            first.get_or_insert(id);
-            opened.push(id);
-            if ix == saved.active {
-                active = Some(id);
+                .map(|t| t.id);
+            if let Some(id) = pinned.or_else(|| self.open_saved_tab(tab, window, cx)) {
+                opened.push(id);
             }
         }
-        // Close the replaced tabs from the back so indices stay valid.
-        for ix in (0..self.tabs.len()).rev() {
-            if replaced.contains(&self.tabs[ix].id) {
-                self.remember_closed(ix, cx);
-                self.tabs.remove(ix);
-            }
+        let Some(&active) = opened.get(session.active) else {
+            return;
+        };
+        let original = session.groups.as_ref().and_then(|saved| {
+            let ids = saved
+                .groups
+                .iter()
+                .map(|g| Some((g.id, *opened.get(g.active)?)))
+                .collect::<Option<std::collections::BTreeMap<_, _>>>()?;
+            saved
+                .layout
+                .remap(&ids)
+                .filter(|l| l.groups().len() == opened.len())
+        });
+        let manual = original.is_some();
+        let layout = original.unwrap_or_else(|| super::groups::Layout::balanced(&opened, true));
+        self.register_deck(layout, active, Some(name.to_owned()), manual);
+        if let Some(d) = self.groups.decks.last_mut() {
+            d.synced = session.groups.is_some_and(|g| g.synced);
         }
-        self.keep_pins_first();
-        self.saved.shown = (!opened.is_empty()).then(|| ShownWorkspace {
-            name: saved.name.clone(),
+        self.saved.shown = Some(ShownWorkspace {
+            name: name.to_owned(),
             tabs: opened,
         });
-        let active = active.or(first);
-        self.active = self
-            .tabs
-            .iter()
-            .position(|t| Some(t.id) == active)
-            .unwrap_or(0);
-        self.focus_active(window, cx);
-        cx.notify();
+        self.keep_pins_first();
+        if let Some(ix) = self.tabs.iter().position(|tab| tab.id == active) {
+            self.activate(ix, window, cx);
+        }
     }
 
     /// Opens one saved tab at the end; returns its id.
@@ -663,6 +672,14 @@ impl Workspace {
     }
 
     fn rename_shown_workspace(&mut self, from: &str, to: &str, cx: &mut Context<Self>) {
+        for d in &mut self.groups.decks {
+            if d.source.as_deref() == Some(from) {
+                d.source = Some(to.to_owned());
+                if d.name.as_deref() == Some(from) {
+                    d.name = Some(to.to_owned());
+                }
+            }
+        }
         if let Some(shown) = self.saved.shown.as_mut()
             && shown.name.to_lowercase() == from.to_lowercase()
         {
@@ -749,6 +766,7 @@ fn session_from_saved(saved: SavedWorkspace) -> Option<(PathBuf, crate::settings
     Some((
         first,
         crate::settings::Session {
+            decks: Vec::new(),
             tabs,
             active,
             groups,
@@ -756,15 +774,6 @@ fn session_from_saved(saved: SavedWorkspace) -> Option<(PathBuf, crate::settings
             other: serde_json::Map::new(),
         },
     ))
-}
-
-/// `base` followed by `names`, each matched case-insensitively against the folders actually
-/// there (so the path keeps the other side's own spelling). `None` if one is missing.
-fn tab_paths(tab: &Tab, cx: &App) -> Vec<PathBuf> {
-    tab.panes
-        .iter()
-        .filter_map(|p| p.view.read(cx).display_path().map(Path::to_path_buf))
-        .collect()
 }
 
 fn find_subfolder(
@@ -813,7 +822,19 @@ impl Workspace {
     /// The name of the saved workspace this window shows, while one of its tabs is open and it
     /// is still saved.
     pub(crate) fn shown_workspace_name(&self, cx: &App) -> Option<String> {
+        let active = self.tabs.get(self.active)?.id;
+        if let Some(d) = self
+            .groups
+            .decks
+            .iter()
+            .find(|d| d.source.is_some() && d.layout.contains_tab(active))
+        {
+            return d.source.clone();
+        }
         let shown = self.saved.shown.as_ref()?;
+        if !shown.has(active) {
+            return None;
+        }
         if !self.tabs.iter().any(|t| shown.tabs.contains(&t.id)) {
             return None;
         }
@@ -908,9 +929,9 @@ impl Workspace {
                         .selector(format!("ws-menu-row-{ix}"))
                         .icon(Icon::Workspaces)
                         .detail(workspace_detail(saved))
-                        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                             this.saved.dropdown = false;
-                            this.open_saved_workspace(&name, cx);
+                            this.open_workspace_in_place(&name, window, cx);
                             cx.notify();
                         }))
                         .into_any_element()

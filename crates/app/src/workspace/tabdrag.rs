@@ -477,8 +477,21 @@ impl Sidebar {
             id,
             crate::reorder::draggable(row, lifted).into_any_element(),
         );
+        let target = tabs
+            .groups
+            .iter()
+            .find(|(_, members)| members.contains(&ix))
+            .map(|(deck, _)| deck.number);
+        let can_join = target.is_some()
+            && tabs.dragged.is_some_and(|from| {
+                !tabs
+                    .groups
+                    .iter()
+                    .any(|(_, members)| members.contains(&from))
+            });
         div()
             .id(("tab-slot", ix))
+            .when(can_join, |slot|slot.drag_over::<DraggedTab>(|s,_,_,_|s.bg(theme::wash_strong())))
             .relative()
             .child(super::tabmove::slot_recorder(&tabs.layout, id))
             .on_drag_move(self.on_window(
@@ -493,13 +506,12 @@ impl Sidebar {
                 if this.tab_drag.group.is_some() {
                     return;
                 }
+                cx.stop_propagation();
+                if let Some(number)=target && can_join {
+                    this.drop_on_deck(number,window,cx);
+                    return;
+                }
                 if let Some(from) = this.tab_drag.tab.take() {
-                    if let Some(over) = this.tabs.iter().position(|t| t.id == id)
-                        && this.tabs[from].group != this.tabs[over].group
-                    {
-                        this.drop_tab_into_group(from, this.tabs[over].group, over, window, cx);
-                        return;
-                    }
                     let tab = &this.tabs[from];
                     this.tab_drag
                         .tabs

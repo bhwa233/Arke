@@ -859,6 +859,9 @@ fn search_box_scopes_reach_the_whole_computer(cx: &mut TestAppContext) {
     });
 
     // Ctrl+T doesn't list files.
+    super::tabs::change(cx, |s| {
+        s.new_tab = crate::settings::NewTabAction::GoToFolder;
+    });
     cx.simulate_keystrokes("ctrl-t");
     cx.run_until_parked();
     cx.simulate_input("quarterly");

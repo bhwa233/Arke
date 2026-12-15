@@ -18,7 +18,9 @@ use crate::theme;
 
 pub(crate) type GroupId = u64;
 pub(super) const FIRST_GROUP: GroupId = 0;
-pub(super) const MAX_GROUPS: usize = 4;
+mod decks;
+pub(crate) use decks::Deck;
+pub(super) use decks::DeckAction;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Direction {
@@ -108,7 +110,7 @@ impl Layout {
     }
 
     pub(super) fn groups(&self) -> Vec<GroupId> {
-        let mut groups = Vec::with_capacity(MAX_GROUPS);
+        let mut groups = Vec::new();
         self.leaves(&mut groups);
         groups
     }
@@ -382,6 +384,8 @@ impl crate::settings::Session {
 
 #[derive(Default)]
 pub(super) struct Groups {
+    pub(super) decks: Vec<Deck>,
+    pub(super) displayed: Option<usize>,
     pub(super) layout: Layout,
     pub(super) active_tabs: BTreeMap<GroupId, u64>,
     pub(super) last_active: Vec<GroupId>,
@@ -440,6 +444,7 @@ impl Workspace {
 
     /// Tab removals from menus, session restore and file-system notifications share this cleanup.
     pub(super) fn reconcile_groups(&mut self) {
+        self.reconcile_decks();
         let mut groups = self.groups.layout.groups();
         if groups
             .iter()
@@ -510,9 +515,7 @@ impl Workspace {
             return;
         };
         let groups = saved.layout.groups();
-        if groups.len() > MAX_GROUPS
-            || groups.iter().copied().collect::<BTreeSet<_>>().len() != groups.len()
-        {
+        if groups.iter().copied().collect::<BTreeSet<_>>().len() != groups.len() {
             return;
         }
         let mut assigned = BTreeSet::new();
@@ -539,7 +542,7 @@ impl Workspace {
                 tab.group = groups[0];
             }
         }
-        self.groups.layout = saved.layout.clone();
+        self.restore_legacy_deck(saved, tabs);
     }
 
     pub(super) fn remove_tab(&mut self, index: usize) {
@@ -597,7 +600,7 @@ impl Workspace {
     ) -> Option<(Layout, GroupId)> {
         let mut layout = self.groups.layout.clone();
         let new = layout.max_id().checked_add(1)?;
-        if layout.groups().len() >= MAX_GROUPS || !layout.split(group, new, direction) {
+        if !layout.split(group, new, direction) {
             return None;
         }
         (layout.min_extent(true) <= area.size.width && layout.min_extent(false) <= area.size.height)
@@ -619,7 +622,7 @@ impl Workspace {
         let mut tab = super::Tab::new(pane);
         tab.group = group;
         self.tabs.push(tab);
-        self.groups.layout = layout;
+        self.install_split(layout, source, self.tabs.len() - 1);
         self.activate(self.tabs.len() - 1, window, cx);
         true
     }
@@ -633,7 +636,10 @@ impl Workspace {
     ) {
         let pane = self.make_pane(path, None, std::time::Instant::now(), window, cx);
         let mut tab = super::Tab::new(pane);
-        tab.group = group;
+        if let Some(old) = self.group_tab(group) {
+            self.replace_leaf(old, tab.id);
+            tab.group = tab.id;
+        }
         self.tabs.push(tab);
         self.activate(self.tabs.len() - 1, window, cx);
     }
@@ -845,19 +851,19 @@ impl Workspace {
         let Some(source) = self.tabs.get(index).map(|tab| tab.group) else {
             return;
         };
-        let target = if let Some(target) = self.neighbor(source, direction, window) {
-            target
-        } else {
+        let Some(target) = self.neighbor(source, direction, window) else {
             if self.tabs.iter().filter(|tab| tab.group == source).count() == 1 {
                 return;
             }
             let Some((layout, target)) = self.split_layout(source, direction, window) else {
                 return;
             };
-            self.groups.layout = layout;
-            target
+            self.tabs[index].group = target;
+            self.install_split(layout, source, index);
+            self.activate(index, window, cx);
+            return;
         };
-        self.tabs[index].group = target;
+        self.groups.layout.swap(source, target);
         self.activate(index, window, cx);
     }
 
@@ -1140,7 +1146,7 @@ impl Workspace {
         }
     }
 
-    pub(super) fn render_groups(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn render_groups(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let view = self.active_view().clone();
         let title = self.title_layout.clone();
         let leading = Some(self.title_workspaces_control(cx));
@@ -1170,7 +1176,7 @@ impl Workspace {
                     .shadow(theme::elev_2())
                     .overflow_hidden()
                     .children(crate::explorer::backdrop_layer())
-                    .child(self.render_group_node(&self.groups.layout, area, cx))
+                    .child(self.render_group_node(&self.groups.layout, area, window, cx))
                     .children(preview.zip(self.shared_preview).map(|(preview, shared)| {
                         div().flex_none().w(shared.width).h_full().child(preview)
                     })),
@@ -1182,10 +1188,11 @@ impl Workspace {
         &self,
         layout: &Layout,
         bounds: Bounds<Pixels>,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         match layout {
-            Layout::Group(id) => self.render_group(*id, bounds, cx),
+            Layout::Group(id) => self.render_group(*id, bounds, window, cx),
             Layout::Split {
                 id,
                 horizontal,
@@ -1203,8 +1210,8 @@ impl Workspace {
                     .flex_none()
                     .w(bounds.size.width)
                     .h(bounds.size.height)
-                    .child(self.render_group_node(first, a, cx))
-                    .child(self.render_group_node(second, b, cx))
+                    .child(self.render_group_node(first, a, window, cx))
+                    .child(self.render_group_node(second, b, window, cx))
                     .child(self.group_divider(*id, *horizontal, bounds, a, cx))
                     .into_any_element()
             }
@@ -1248,32 +1255,38 @@ impl Workspace {
         } else {
             gpui::CursorStyle::ResizeRow
         };
-        let handle = Splitter::new(("group-divider", id), cursor)
-            .dragging(self.groups.dragging == Some(id))
-            .on_start(cx.listener(move |this, _: &MouseDownEvent, _, cx| {
-                this.groups.dragging = Some(id);
-                cx.notify();
-            }))
-            .on_double_click(cx.listener(move |this, _: &MouseDownEvent, _, cx| {
-                this.groups.layout.set_ratio(id, 0.5);
-                cx.notify();
-            }))
-            .on_drag(cx.listener(move |this, event: &MouseMoveEvent, _, cx| {
-                let offset = event.position - bounds.origin;
-                let ratio = if horizontal {
-                    offset.x / bounds.size.width
-                } else {
-                    offset.y / bounds.size.height
-                };
-                if ratio.is_finite() && this.groups.layout.set_ratio(id, ratio) {
+        let handle =
+            Splitter::new(("group-divider", id), cursor)
+                .dragging(self.groups.dragging == Some(id))
+                .on_start(cx.listener(move |this, _: &MouseDownEvent, _, cx| {
+                    this.groups.dragging = Some(id);
                     cx.notify();
-                }
-            }))
-            .on_end(cx.listener(|this, _: &DragEnd, _, cx| {
-                this.groups.dragging = None;
-                cx.notify();
-            }))
-            .render(hit, line);
+                }))
+                .on_double_click(cx.listener(move |this, _: &MouseDownEvent, _, cx| {
+                    this.groups.layout.set_ratio(id, 0.5);
+                    cx.notify();
+                }))
+                .on_drag(cx.listener(move |this, event: &MouseMoveEvent, _, cx| {
+                    let offset = event.position - bounds.origin;
+                    let ratio = if horizontal {
+                        offset.x / bounds.size.width
+                    } else {
+                        offset.y / bounds.size.height
+                    };
+                    if ratio.is_finite() && this.groups.layout.set_ratio(id, ratio) {
+                        if let Some(d) = this.groups.decks.iter_mut().find(|d| {
+                            Some(d.number) == this.groups.displayed && d.layout.is_split()
+                        }) {
+                            d.manual = true;
+                        }
+                        cx.notify();
+                    }
+                }))
+                .on_end(cx.listener(|this, _: &DragEnd, _, cx| {
+                    this.groups.dragging = None;
+                    cx.notify();
+                }))
+                .render(hit, line);
         div()
             .absolute()
             .when(horizontal, |d| {
@@ -1290,6 +1303,7 @@ impl Workspace {
         &self,
         group: GroupId,
         bounds: Bounds<Pixels>,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let Some(active) = self.group_tab(group) else {
@@ -1320,7 +1334,7 @@ impl Workspace {
                             }
                         }),
                     )
-                    .child(self.group_content(active, is_active)),
+                    .child(self.group_content(active, is_active, window, cx)),
             )
             .into_any_element()
     }
@@ -1420,12 +1434,30 @@ impl Workspace {
             })
     }
 
-    fn group_content(&self, index: usize, active: bool) -> AnyElement {
+    fn group_content(
+        &self,
+        index: usize,
+        active: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        use gpui::Focusable as _;
         let view = self.tabs[index].view();
         let id = view.entity_id();
         let content = if let Some(page) = self.pages.homes.iter().find(|page| page.owner.view == id)
         {
-            Some(page.view.clone().into_any_element())
+            let focus = page.view.focus_handle(cx);
+            let path = view.update(cx, |e, cx| e.render_home_path_row(focus, None, window, cx));
+            Some(
+                div()
+                    .flex()
+                    .flex_col()
+                    .size_full()
+                    .min_w_0()
+                    .child(path)
+                    .child(div().flex().flex_1().min_h_0().child(page.view.clone()))
+                    .into_any_element(),
+            )
         } else if let Some(page) = self
             .pages
             .recycle

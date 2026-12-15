@@ -165,6 +165,7 @@ fn active_tab(window: gpui::WindowHandle<Workspace>, cx: &mut TestAppContext) ->
 fn saved_window(paths: &[&str], place: Option<WindowPlace>) -> SessionWindow {
     SessionWindow {
         session: Session {
+            decks: Vec::new(),
             groups: None,
             workspace: None,
             tabs: paths.iter().map(|path| tab(path)).collect(),
@@ -1043,6 +1044,7 @@ fn window_close(cx: &mut TestAppContext) -> usize {
 fn saved_window_with_pins(paths: &[&str], pinned: &[&str]) -> SessionWindow {
     SessionWindow {
         session: Session {
+            decks: Vec::new(),
             groups: None,
             workspace: None,
             tabs: paths

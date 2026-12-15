@@ -75,6 +75,9 @@ fn ctrl_t_opens_typed_paths_and_recent_folders(cx: &mut TestAppContext) {
     wait_until(cx, &first, "load", loaded(r"C:\t"));
 
     // Full path + Enter opens in a new tab.
+    super::tabs::change(cx, |s| {
+        s.new_tab = crate::settings::NewTabAction::GoToFolder;
+    });
     cx.simulate_keystrokes("ctrl-t");
     cx.run_until_parked();
     cx.simulate_input(r"C:\t\one");
@@ -164,9 +167,14 @@ fn a_folders_menu_opens_it_beside_the_pane_it_was_clicked_in(cx: &mut TestAppCon
         assert_eq!(api.groups, session.groups);
         assert_eq!(api.tabs.len(), 3);
     });
-    assert!(cx.debug_bounds("pane-group-0").is_some());
+    let live = ws.update(cx, |ws, cx| {
+        ws.session_snapshot(cx).groups.unwrap().groups[0].id
+    });
+    let pane = format!("pane-group-{live}").leak();
+    let strip: &'static str = format!("group-tabs-{live}").leak();
+    assert!(cx.debug_bounds(pane).is_some());
     assert!(cx.debug_bounds("sidebar-tab-group-0").is_some());
-    assert!(cx.debug_bounds("group-tabs-0").is_none());
+    assert!(cx.debug_bounds(strip).is_none());
 
     cx.update(|_, cx| {
         crate::settings::SettingsStore::global(cx).update(cx, |store, cx| {
@@ -177,7 +185,7 @@ fn a_folders_menu_opens_it_beside_the_pane_it_was_clicked_in(cx: &mut TestAppCon
         });
     });
     cx.run_until_parked();
-    assert!(cx.debug_bounds("group-tabs-0").is_some());
+    assert!(cx.debug_bounds(strip).is_some());
     assert!(cx.debug_bounds("sidebar-tab-group-0").is_none());
 }
 

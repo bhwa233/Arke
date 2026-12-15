@@ -48,6 +48,7 @@ impl Workspace {
         // The tab open now, when it stands for a tab of the session's workspace.
         let mut kept_in_workspace = None;
         if session.groups.is_none()
+            && session.decks.is_empty()
             && let Some(path) = showing
             && let Some(ix) = session
                 .tabs
@@ -171,7 +172,11 @@ impl Workspace {
                 None => {}
             }
         }
-        self.restore_groups(session.groups.as_ref(), &ids);
+        if session.decks.is_empty() {
+            self.restore_groups(session.groups.as_ref(), &ids);
+        } else {
+            self.restore_decks(&session.decks, &ids);
+        }
         ids
     }
 

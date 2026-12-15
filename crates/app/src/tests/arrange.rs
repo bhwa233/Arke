@@ -295,7 +295,7 @@ fn shift_alt_moves_a_sidebar_section_and_says_where(cx: &mut TestAppContext) {
     assert!(drawn(cx, "sidebar-places-below"));
     assert!(bounds(cx, "network-header").top() > bounds(cx, "tabs-header").top());
     // Right under the tabs, with the free room below it (#1091).
-    let tabs = bounds(cx, "sidebar-tabs-frame");
+    let tabs = bounds(cx, "new-home-tab");
     let below = bounds(cx, "sidebar-places-below");
     assert!(
         below.top() - tabs.bottom() < crate::theme::s_32(),

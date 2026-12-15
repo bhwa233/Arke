@@ -273,6 +273,7 @@ fn the_name_is_saved_and_loaded(cx: &mut TestAppContext) {
         other: serde_json::Map::new(),
     };
     let session = Session {
+        decks: Vec::new(),
         groups: None,
         workspace: None,
         tabs: vec![tab(r"C:\p", true, Some("Docs")), tab(r"C:\q", false, None)],

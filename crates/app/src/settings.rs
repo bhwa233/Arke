@@ -218,9 +218,9 @@ pub(crate) enum TabStripPlace {
 #[serde(rename_all = "snake_case")]
 pub(crate) enum NewTabAction {
     /// The "Go to folder" box.
-    #[default]
     GoToFolder,
     /// A new tab with Home.
+    #[default]
     Home,
     /// A new tab on the current folder, as in File Explorer.
     CurrentFolder,
@@ -463,6 +463,8 @@ const fn half() -> f32 {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub(crate) struct Session {
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(crate) decks: Vec<crate::workspace::groups::Deck>,
     pub(crate) tabs: Vec<SessionTab>,
     pub(crate) active: usize,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -2427,6 +2429,7 @@ impl Settings {
             }
         }
         Session {
+            decks: Vec::new(),
             tabs,
             active: 0,
             groups: None,
@@ -2767,6 +2770,7 @@ mod tests {
         };
         let window = |path: &str| SessionWindow {
             session: Session {
+                decks: Vec::new(),
                 tabs: vec![tab(path)],
                 active: 0,
                 groups: None,
@@ -3677,6 +3681,7 @@ mod tests {
             },
             session_windows: vec![SessionWindow {
                 session: Session {
+                    decks: Vec::new(),
                     tabs: vec![SessionTab {
                         panes: vec![PathBuf::from(r"C:\a")],
                         active_pane: 0,
@@ -3837,6 +3842,7 @@ mod tests {
             other: serde_json::Map::new(),
         };
         let session = Session {
+            decks: Vec::new(),
             tabs: vec![SessionTab {
                 panes: vec![PathBuf::from(r"D:\projects"), PathBuf::from(r"D:\notes")],
                 active_pane: 1,
@@ -4096,6 +4102,7 @@ mod tests {
             other: serde_json::Map::new(),
         };
         let session = Session {
+            decks: Vec::new(),
             tabs: vec![SessionTab {
                 panes: vec![p(r"D:\projects"), p(r"D:\notes")],
                 active_pane: 1,

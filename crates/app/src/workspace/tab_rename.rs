@@ -12,6 +12,7 @@ use crate::text_input::{InputEvent, TextInput};
 pub(super) struct TabRename {
     /// The tab's identity (its place can change while the box is open).
     pub(super) id: u64,
+    pub(super) deck: Option<usize>,
     pub(super) input: Entity<TextInput>,
     /// The folder's name; typing it (or nothing) brings it back.
     default: String,
@@ -45,6 +46,41 @@ impl Workspace {
         let id = tab.id;
         let default = tab.view().read(cx).tab_title().to_string();
         let text = tab.name.clone().unwrap_or_else(|| default.clone());
+        self.begin_name_edit(id, None, default, text, window, cx);
+    }
+
+    pub(super) fn rename_deck(
+        &mut self,
+        number: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(deck) = self
+            .groups
+            .decks
+            .iter()
+            .find(|d| d.layout.is_split() && d.number == number)
+        {
+            self.begin_name_edit(
+                deck.active,
+                Some(number),
+                rust_i18n::t!("groups.title", n = number).into_owned(),
+                deck.title(),
+                window,
+                cx,
+            );
+        }
+    }
+
+    fn begin_name_edit(
+        &mut self,
+        id: u64,
+        deck: Option<usize>,
+        default: String,
+        text: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let input = cx.new(|cx| {
             let mut input = TextInput::new("", cx);
             input.set_text(text, cx);
@@ -69,6 +105,7 @@ impl Workspace {
         self.sidebar.update(cx, |s, _| {
             s.tab_rename = Some(TabRename {
                 id,
+                deck,
                 input,
                 default,
                 _subscriptions: subscriptions,
@@ -84,7 +121,16 @@ impl Workspace {
         };
         let typed = rename.input.read(cx).committed_text().trim().to_owned();
         let name = (!typed.is_empty() && typed != rename.default).then_some(typed);
-        if let Some(tab) = self.tabs.iter_mut().find(|t| t.id == rename.id && t.pinned) {
+        if let Some(number) = rename.deck {
+            if let Some(deck) = self
+                .groups
+                .decks
+                .iter_mut()
+                .find(|d| d.layout.is_split() && d.number == number)
+            {
+                deck.name = name;
+            }
+        } else if let Some(tab) = self.tabs.iter_mut().find(|t| t.id == rename.id && t.pinned) {
             tab.name = name;
         }
         self.focus_active(window, cx);

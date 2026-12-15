@@ -231,6 +231,8 @@ impl Explorer {
                         path.parent().map_or_else(|| path.clone(), PathBuf::from)
                     };
                     crate::instance::open_new_window(Some(path));
+                } else if let Some(path) = self.current_path() {
+                    crate::instance::open_new_window(Some(path.to_path_buf()));
                 }
             }
             C::OpenWith(ix) => {

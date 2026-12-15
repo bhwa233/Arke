@@ -799,8 +799,13 @@ impl Explorer {
                 Some("F5"),
                 C::Refresh,
             ));
+            entries.push(MenuEntry::Separator);
+            entries.push(item(
+                lab("new_window", t!("menu.open_new_window")),
+                None,
+                C::OpenInNewWindow,
+            ));
             if self.pane.group_count > 1 || !self.pane.split {
-                entries.push(MenuEntry::Separator);
                 entries.push(self.pane_split_move_submenu());
             }
             entries.extend([

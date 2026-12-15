@@ -62,6 +62,10 @@ impl Workspace {
         let mut indices = Vec::new();
         let mut active = 0;
         for (ix, tab) in self.tabs.iter().enumerate() {
+            if expanded && self.groups.layout.is_split() && !self.groups.layout.contains_tab(tab.id)
+            {
+                continue;
+            }
             let panes: Vec<PathBuf> = tab
                 .panes
                 .iter()
@@ -115,6 +119,11 @@ impl Workspace {
                     other: serde_json::Map::new(),
                 });
         crate::settings::Session {
+            decks: if expanded {
+                Vec::new()
+            } else {
+                self.deck_snapshot(&indices)
+            },
             active,
             tabs,
             workspace,
@@ -192,6 +201,7 @@ impl Workspace {
             .map(|s| (s.name(), shown_tabs.as_slice()));
         kept == saved.tabs.len()
             && saved.active == active
+            && saved.decks == self.deck_snapshot(&indices)
             && saved.groups == self.groups_snapshot(&indices)
             && saved
                 .workspace

@@ -275,6 +275,30 @@ groups.copy_window:
   fr: "Copier le groupe vers une nouvelle fenêtre"
   ko: "그룹을 새 창으로 복사"
   th: "คัดลอกกลุ่มไปยังหน้าต่างใหม่"
+groups.balance:
+  en: Balance panes
+  zh-TW: 重新均分版面
+  zh-CN: 重新均分布局
+  de: Bereiche gleichmäßig anordnen
+  es: Equilibrar paneles
+  pt-BR: Equilibrar painéis
+  ja: ペインを均等に配置
+  ru: Выровнять панели
+  fr: Équilibrer les volets
+  ko: 창 균등 분할
+  th: จัดบานหน้าต่างให้เท่ากัน
+groups.ungroup:
+  en: Ungroup tabs
+  zh-TW: 取消分組
+  zh-CN: 取消分组
+  de: Gruppierung aufheben
+  es: Desagrupar pestañas
+  pt-BR: Desagrupar abas
+  ja: グループを解除
+  ru: Разгруппировать вкладки
+  fr: Dissocier les onglets
+  ko: 탭 그룹 해제
+  th: ยกเลิกการจัดกลุ่มแท็บ
 groups.close:
   en: Close group
   zh-TW: 關閉群組

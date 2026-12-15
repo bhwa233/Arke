@@ -237,6 +237,9 @@ fn recent_commands_come_first_and_a_typed_greater_than_switches(cx: &mut TestApp
 
     // Ctrl+T is the folder box; ">" in it turns it into the command box, and deleting the ">"
     // turns it back.
+    super::tabs::change(cx, |s| {
+        s.new_tab = crate::settings::NewTabAction::GoToFolder;
+    });
     cx.simulate_keystrokes("ctrl-t");
     cx.run_until_parked();
     assert!(!palette(&ws, cx).update(cx, |p, _| p.is_commands()));
@@ -740,6 +743,9 @@ fn a_key_another_command_has_can_be_swapped(cx: &mut TestAppContext) {
     );
 
     // Both work in their new place.
+    super::tabs::change(cx, |s| {
+        s.new_tab = crate::settings::NewTabAction::GoToFolder;
+    });
     cx.simulate_keystrokes("alt-up");
     cx.run_until_parked();
     assert!(
