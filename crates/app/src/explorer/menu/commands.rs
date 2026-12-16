@@ -286,9 +286,14 @@ impl Explorer {
                 }
             }
             C::AddToShelf => self.add_paths_to_shelf(targets.clone(), cx),
-            C::ToggleTag(color) => {
-                crate::tags::TagStore::global(cx)
-                    .update(cx, |store, cx| store.toggle(&targets, color.key(), cx));
+            C::ToggleTag(ix) => {
+                if let Some(tag) = menu.entries.iter().find_map(|entry| match entry {
+                    super::MenuEntry::Tags(state) => state.defs.get(ix),
+                    _ => None,
+                }) {
+                    crate::tags::TagStore::global(cx)
+                        .update(cx, |store, cx| store.toggle(&targets, &tag.id, cx));
+                }
             }
             C::OpenTagPopover => {
                 cx.emit(ExplorerEvent::OpenTagPopover {

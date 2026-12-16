@@ -109,6 +109,7 @@ impl Workspace {
         let last = tab.panes.len() - 1;
         for (i, pane) in tab.panes.iter().enumerate() {
             let info = PaneInfo {
+                deck_accent: None,
                 group_count: 1,
                 split,
                 active: i == tab.active_pane,

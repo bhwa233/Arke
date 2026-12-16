@@ -1087,6 +1087,7 @@ impl Workspace {
         let active = self.active_group();
         let groups = self.groups.layout.groups();
         let pair = groups.len() == 2;
+        let deck_accent = self.groups.displayed.map(Deck::accent);
         let minimum = self.groups.layout.min_extent(true);
         self.shared_preview = self
             .active_view()
@@ -1123,6 +1124,7 @@ impl Workspace {
             let can_move = DIRECTIONS.map(|d| self.can_move_group(group, d, window));
             let can_move_to_window = self.can_open_group_in_new_window(group, cx);
             let info = PaneInfo {
+                deck_accent,
                 group_count: groups.len(),
                 split: true,
                 active: group == active,
@@ -1482,7 +1484,11 @@ impl Workspace {
                     .size_full()
                     .overflow_hidden()
                     .child(content)
-                    .when(active, |d| d.child(crate::explorer::active_outline()))
+                    .when(active, |d| {
+                        d.child(crate::explorer::active_outline(
+                            self.groups.displayed.map(Deck::accent),
+                        ))
+                    })
                     .into_any_element()
             },
         )

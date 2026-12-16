@@ -304,10 +304,13 @@ impl Explorer {
         };
         let tag_state = {
             let paths: Vec<PathBuf> = targets.iter().map(|(p, _)| p.clone()).collect();
-            crate::tags::TagStore::global_ref(cx)
-                .map_or_else(super::TagMenuState::default, |store| {
-                    super::TagMenuState::from_selection(&store.index().selection_state(&paths))
-                })
+            crate::tags::TagStore::global_ref(cx).map_or_else(
+                super::TagMenuState::default,
+                |store| super::TagMenuState {
+                    defs: store.index().defs().to_vec(),
+                    selected: store.index().selection_state(&paths),
+                },
+            )
         };
         // A folder's "New" lists the file types read last (#735), never waiting for a read.
         let new_list = targets.is_empty().then(|| self.new_list(cx));

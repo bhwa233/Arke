@@ -297,7 +297,7 @@ pub(crate) enum MenuCommand {
     /// Split view, from the pane row's "⋯": compare the two folders, or stop.
     ToggleCompare,
     /// Toggle a built-in color tag on the menu targets.
-    ToggleTag(crate::tags::TagColor),
+    ToggleTag(usize),
     /// Open the floating custom tag popover for the menu targets.
     OpenTagPopover,
     /// The preview's text menu: copy the selected text (#273).
@@ -455,38 +455,11 @@ pub(crate) struct MenuItem {
     verb: Option<String>,
 }
 
-/// State of the eight built-in color dots for the current menu targets (1 bit per `TagColor`).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+/// Freeze the definitions alongside their selection state while the popup is open.
+#[derive(Clone, Default)]
 pub(crate) struct TagMenuState {
-    /// Bitmask of built-in colors present on every selected target.
-    pub(crate) all: u8,
-    /// Bitmask of built-in colors present on at least one selected target.
-    pub(crate) some: u8,
-}
-
-impl TagMenuState {
-    pub(super) fn from_selection(sel: &crate::tags::TagSelectionState) -> Self {
-        let mut all = 0u8;
-        let mut some = 0u8;
-        for color in crate::tags::TagColor::ALL {
-            let bit = 1u8 << color.index();
-            if sel.all.contains(color.key()) {
-                all |= bit;
-            }
-            if sel.some.contains(color.key()) {
-                some |= bit;
-            }
-        }
-        Self { all, some }
-    }
-
-    pub(super) const fn all_has(self, color: crate::tags::TagColor) -> bool {
-        (self.all & (1u8 << color.index())) != 0
-    }
-
-    pub(super) const fn some_has(self, color: crate::tags::TagColor) -> bool {
-        (self.some & (1u8 << color.index())) != 0
-    }
+    defs: Vec<crate::tags::TagDef>,
+    selected: crate::tags::TagSelectionState,
 }
 
 #[derive(Clone)]

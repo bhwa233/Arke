@@ -53,6 +53,8 @@ impl Sidebar {
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let (id, title) = section_id(section);
+        let empty_tags = section == SidebarSection::Tags
+            && crate::tags::TagStore::global_ref(cx).is_some_and(|s| s.index().defs().is_empty());
         let (cued, cue) = &self.section_cue;
         let turning = (*cued == Some(section) && cue.live_at(std::time::Instant::now()))
             .then(|| cue.serial());
@@ -82,7 +84,7 @@ impl Sidebar {
             .debug_selector(move || id.to_owned())
             .a11y_button(title.clone())
             .a11y_open_close(!collapsed, cx.entity().downgrade(), move |this, _, cx| {
-                this.toggle_section(section, cx);
+                if !empty_tags {this.toggle_section(section, cx);}
             })
             .group(id)
             // Where the layout editor finds the section (`layout/marks.rs`).
@@ -112,7 +114,7 @@ impl Sidebar {
                             .when(!collapsed, |d| {
                                 d.invisible().group_hover(id, gpui::Styled::visible)
                             })
-                            .child(glyph),
+                            .when(!empty_tags,|d|d.child(glyph)),
                     ),
             )
             .when(!buttons.is_empty(), |d| {
@@ -126,7 +128,9 @@ impl Sidebar {
                 )
             })
             .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                this.toggle_section(section, cx);
+                if !empty_tags {
+                    this.toggle_section(section, cx);
+                }
             }))
             // Hide it, move it among the sections, or bring back a hidden one (#323, #387,
             // #465), as a right click elsewhere on the sidebar does.

@@ -14,6 +14,39 @@ use crate::shell::PlaceKind;
 use crate::workspace::Workspace;
 
 impl Workspace {
+    fn confirm_tag_deletion(id: String, window: &mut Window, cx: &mut Context<Self>) {
+        let store = crate::tags::TagStore::global(cx);
+        let index = store.read(cx).index();
+        let Some(tag) = index.def(&id) else {
+            return;
+        };
+        let Some(count) = index.counts().get(&id).copied().filter(|n| *n > 0) else {
+            store.update(cx, |s, cx| s.delete_tag(&id, cx));
+            return;
+        };
+        let message = t!(
+            "tag.confirm_delete",
+            name = tag.display_name(),
+            count = count
+        );
+        let answer = window.prompt(
+            gpui::PromptLevel::Warning,
+            &message,
+            None,
+            &[
+                gpui::PromptButton::cancel(t!("confirm.cancel").into_owned()),
+                gpui::PromptButton::ok(t!("tag.delete_tag").into_owned()),
+            ],
+            cx,
+        );
+        cx.spawn(async move |_, cx| {
+            if let Ok(1) = answer.await {
+                store.update(cx, |s, cx| s.delete_tag(&id, cx));
+            }
+        })
+        .detach();
+    }
+
     /// Does what the sidebar asked.
     pub(in crate::workspace) fn on_sidebar_event(
         &mut self,
@@ -112,16 +145,18 @@ impl Workspace {
                 self.open_tag_popover(at, Vec::new(), window, cx);
             }
             SidebarAction::RenameTag(id) => self.start_tag_rename(&id, window, cx),
+            SidebarAction::RecolorTag(id, at) => {
+                self.open_tag_popover(at, Vec::new(), window, cx);
+                if let Some(pop) = &self.tag_popover {
+                    pop.view.update(cx, |view, cx| view.pick_color(id, cx));
+                }
+            }
             SidebarAction::ClearTag(id) => {
                 crate::tags::TagStore::global(cx).update(cx, |s, cx| {
                     s.clear_tag(&id, cx);
                 });
             }
-            SidebarAction::DeleteTag(id) => {
-                crate::tags::TagStore::global(cx).update(cx, |s, cx| {
-                    s.delete_tag(&id, cx);
-                });
-            }
+            SidebarAction::DeleteTag(id) => Self::confirm_tag_deletion(id, window, cx),
             SidebarAction::EmptyRecycleBin => {
                 self.ask_recycle_whole(crate::recycle_bin::Job::Purge, window, cx);
             }

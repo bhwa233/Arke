@@ -214,6 +214,7 @@ pub(super) enum SidebarAction {
     AddCustomTag(gpui::Point<Pixels>),
     /// Start inline renaming a tag in the sidebar.
     RenameTag(String),
+    RecolorTag(String, gpui::Point<gpui::Pixels>),
     /// Remove a tag from every file carrying it.
     ClearTag(String),
     /// Delete a custom tag definition (and remove it from all files).

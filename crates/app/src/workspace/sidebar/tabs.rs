@@ -443,12 +443,17 @@ impl Sidebar {
             while let Some((deck, members)) =
                 groups.next_if(|(d, _)| ix.is_none() || d.preceding <= pos)
             {
-                let colors = crate::tags::TagColor::ALL;
-                let color = colors[(deck.number - 1) % colors.len()].color();
-                if members.contains(&tabs.active) {
+                let current = members.contains(&tabs.active);
+                let accent = super::super::groups::Deck::accent(deck.number);
+                let color = if current {
+                    accent
+                } else {
+                    gpui::Rgba { a: 0.4, ..accent }
+                };
+                if current {
                     active = rows.len();
                 }
-                let heading = self.deck_heading(deck, members.len(), color);
+                let heading = self.deck_heading(deck, members.len(), color, current);
                 let target = ListItem::Deck(deck.number);
                 rows.push(self.order_slot(heading, target, true, cx));
                 if !deck.collapsed {
@@ -456,11 +461,22 @@ impl Sidebar {
                         if child == tabs.active {
                             active = rows.len();
                         }
+                        // Bridge the list gap without changing tab hitboxes or the text inset.
+                        let line = div()
+                            .absolute()
+                            .left(theme::s_8())
+                            .top_0()
+                            .bottom(if members.last() == Some(&child) {
+                                px(0.)
+                            } else {
+                                -theme::s_2()
+                            })
+                            .w(px(if current { 3. } else { 2. }))
+                            .bg(color);
                         let row = div()
-                            .ml(theme::s_8())
-                            .border_l_2()
-                            .border_color(color)
-                            .pl(theme::s_4())
+                            .relative()
+                            .pl(theme::s_8() + theme::s_4() + px(2.))
+                            .child(line)
                             .child(self.render_tab(child, false, cx))
                             .into_any_element();
                         rows.push(self.order_slot(row, target, false, cx));
@@ -544,6 +560,8 @@ impl Sidebar {
             .debug_selector(|| "new-home-tab".to_owned())
             .a11y(gpui::Role::Button, title.clone())
             .h(theme::h_ctl())
+            .border_1()
+            .border_color(theme::line_strong())
             .flex_none()
             .flex()
             .items_center()
@@ -571,18 +589,14 @@ impl Sidebar {
         deck: &super::super::groups::Deck,
         count: usize,
         color: gpui::Rgba,
+        current: bool,
     ) -> AnyElement {
         let n = deck.number;
-        let name = deck.title();
-        let collapsed = deck.collapsed;
-        let label = if collapsed {
-            format!("{name} ({count})")
-        } else {
-            name
-        };
-        let (title, fold) = self.deck_label(n, label, collapsed, color);
+        let (title, fold) = self.deck_label(deck, count, color, current);
+        let hover = SharedString::from(format!("deck-heading-{n}"));
         div()
             .id(("deck", n))
+            .group(hover.clone())
             .when(
                 self.props.tabs.dragged.is_some_and(|ix| {
                     !self
@@ -593,7 +607,7 @@ impl Sidebar {
                         .any(|(_, members)| members.contains(&ix))
                 }),
                 |row| {
-                    row.drag_over::<DraggedTab>(move |s, _, _, _| s.bg(theme::tag_wash(color)))
+                    row.drag_over::<DraggedTab>(|s, _, _, _| s.bg(theme::wash_strong()))
                         .on_drop(self.on_window(move |this, _: &DraggedTab, window, cx| {
                             cx.stop_propagation();
                             this.drop_on_deck(n, window, cx);
@@ -620,7 +634,7 @@ impl Sidebar {
                     .flex()
                     .items_center()
                     .rounded(theme::r_4())
-                    .bg(theme::tag_wash(color))
+                    .text_color(theme::text_muted())
                     .child(
                         div()
                             .id(("deck-fold", n))
@@ -651,6 +665,8 @@ impl Sidebar {
                 .size(IconButtonSize::Compact)
                 .into_div()
                 .debug_selector(move || format!("deck-add-{n}"))
+                .invisible()
+                .group_hover(hover.clone(), gpui::Styled::visible)
                 .on_click(self.on_window(move |this, _: &ClickEvent, window, cx| {
                     this.add_deck_home(n, window, cx);
                 }))
@@ -665,6 +681,8 @@ impl Sidebar {
                 .size(IconButtonSize::Compact)
                 .into_div()
                 .debug_selector(move || format!("deck-edit-{n}"))
+                .invisible()
+                .group_hover(hover, gpui::Styled::visible)
                 .on_click(self.on_window(move |this, _: &ClickEvent, window, cx| {
                     this.rename_deck(n, window, cx);
                 }))
@@ -675,11 +693,19 @@ impl Sidebar {
 
     fn deck_label(
         &self,
-        n: usize,
-        label: String,
-        collapsed: bool,
+        deck: &super::super::groups::Deck,
+        count: usize,
         color: gpui::Rgba,
+        current: bool,
     ) -> (AnyElement, gpui::Svg) {
+        let n = deck.number;
+        let name = deck.title();
+        let collapsed = deck.collapsed;
+        let label = if collapsed {
+            format!("{name} ({count})")
+        } else {
+            name
+        };
         let edit = self.tab_rename.as_ref().filter(|r| r.deck == Some(n));
         let title = if let Some(edit) = edit {
             crate::place_names::rename_box(edit.input.clone())
@@ -695,6 +721,9 @@ impl Sidebar {
                 )
                 .a11y(gpui::Role::Button, label.clone())
                 .debug_selector(move || format!("deck-select-{n}"))
+                .when(current, |d| {
+                    d.text_color(color).font_weight(theme::FW_STRONG)
+                })
                 .flex_1()
                 .min_w_0()
                 .truncate()

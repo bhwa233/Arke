@@ -95,7 +95,7 @@ fn context_menu_tags_and_untags_files_and_shows_dots(cx: &mut TestAppContext) {
 
     cx.update(|window, cx| {
         view.update(cx, |v, cx| {
-            v.run_menu_command(MenuCommand::ToggleTag(TagColor::Red), window, cx);
+            v.run_menu_command(MenuCommand::ToggleTag(0), window, cx);
         });
     });
     refresh(cx);
@@ -105,11 +105,16 @@ fn context_menu_tags_and_untags_files_and_shows_dots(cx: &mut TestAppContext) {
     assert!(drawn(cx, "tag-dots"), "tagged file draws its color dot");
     assert!(drawn(cx, "tag-dot-red"), "red dot is drawn");
 
-    // Add Cyan (8th color) and verify both dots appear; then ClearTags removes all.
+    // Add a custom cyan tag and verify both dots appear.
+    cx.update(|_, cx| {
+        TagStore::global(cx).update(cx, |store, cx| {
+            store.create_tag("Review", TagColor::Cyan, cx).unwrap()
+        })
+    });
     cx.update(|window, cx| {
         view.update(cx, |v, cx| v.open_context_menu(row, window, cx));
         view.update(cx, |v, cx| {
-            v.run_menu_command(MenuCommand::ToggleTag(TagColor::Cyan), window, cx);
+            v.run_menu_command(MenuCommand::ToggleTag(1), window, cx);
         });
     });
     refresh(cx);
@@ -119,11 +124,11 @@ fn context_menu_tags_and_untags_files_and_shows_dots(cx: &mut TestAppContext) {
     cx.update(|window, cx| {
         view.update(cx, |v, cx| v.open_context_menu(row, window, cx));
         view.update(cx, |v, cx| {
-            v.run_menu_command(MenuCommand::ToggleTag(TagColor::Red), window, cx);
+            v.run_menu_command(MenuCommand::ToggleTag(0), window, cx);
         });
         view.update(cx, |v, cx| v.open_context_menu(row, window, cx));
         view.update(cx, |v, cx| {
-            v.run_menu_command(MenuCommand::ToggleTag(TagColor::Cyan), window, cx);
+            v.run_menu_command(MenuCommand::ToggleTag(1), window, cx);
         });
     });
     refresh(cx);
@@ -135,11 +140,29 @@ fn context_menu_tags_and_untags_files_and_shows_dots(cx: &mut TestAppContext) {
             .is_empty()
     }));
     assert!(!drawn(cx, "tag-dots"), "dots disappear once cleared");
+
+    // The most recently added tag shares red's color, but owns a distinct menu action.
+    let other = cx.update(|_, cx| {
+        TagStore::global(cx).update(cx, |s, cx| {
+            s.create_tag("Priority", TagColor::Red, cx).unwrap().id
+        })
+    });
+    cx.update(|window, cx| {
+        view.update(cx, |v, cx| v.open_context_menu(row, window, cx));
+        view.update(cx, |v, cx| {
+            v.run_menu_command(MenuCommand::ToggleTag(2), window, cx);
+        });
+    });
+    assert_eq!(
+        cx.update(|_, cx| TagStore::global(cx).read(cx).index().tag_ids_of(&alpha)),
+        [other]
+    );
 }
 
 #[gpui::test]
-fn custom_tag_popover_creates_applies_and_lists_below_builtins(cx: &mut TestAppContext) {
+fn custom_tag_popover_creates_applies_and_lists_after_red(cx: &mut TestAppContext) {
     let (ws, cx) = setup_tagged_workspace(cx);
+    assert!(!drawn(cx, "sidebar-tag-gray"));
     let view = ws.update(cx, |ws, _| ws.active_view().clone());
     let alpha = PathBuf::from(fixture_path!("work", "alpha.txt"));
 
@@ -178,7 +201,7 @@ fn custom_tag_popover_creates_applies_and_lists_below_builtins(cx: &mut TestAppC
     });
     refresh(cx);
 
-    // Custom tag appears in the popover list and on the file, and below built-ins in the sidebar.
+    // Custom tags follow the initial red tag.
     assert!(
         drawn(cx, "tag-pop-row:test"),
         "new custom tag listed in popover"
@@ -189,8 +212,8 @@ fn custom_tag_popover_creates_applies_and_lists_below_builtins(cx: &mut TestAppC
     );
     assert!(
         bounds(cx, "sidebar-tag-custom-test").top()
-            > bounds(cx, "sidebar-tag-gray").bottom() - px(1.),
-        "custom tag sits below the 8 built-in colors by default"
+            > bounds(cx, "sidebar-tag-red").bottom() - px(1.),
+        "custom tag sits below red"
     );
     let dots = cx.update(|_, cx| TagStore::global(cx).read(cx).dots_of(&alpha));
     assert_eq!(dots, vec![(TagColor::Cyan, "test".to_owned())]);
@@ -312,13 +335,13 @@ fn tags_view_reveals_item_in_parent_folder_and_back_returns(cx: &mut TestAppCont
     let gamma = PathBuf::from(fixture_path!("work", "sub", "gamma.rs"));
     cx.update(|_, cx| {
         TagStore::global(cx).update(cx, |s, cx| {
-            s.toggle(&[(gamma.clone(), false)], "purple", cx);
+            s.toggle(&[(gamma.clone(), false)], "red", cx);
         });
     });
     refresh(cx);
 
     ws.update_in(cx, |ws, window, cx| {
-        ws.open_tags_for_test(Some("purple".to_owned()), window, cx);
+        ws.open_tags_for_test(Some("red".to_owned()), window, cx);
     });
     refresh(cx);
     let view = ws.update(cx, |ws, _| ws.active_view().clone());
@@ -358,7 +381,7 @@ fn tags_view_reveals_item_in_parent_folder_and_back_returns(cx: &mut TestAppCont
     refresh(cx);
     assert_eq!(
         view.read_with(cx, |v, _| v.active_tag_view().map(str::to_owned)),
-        Some("purple".to_owned())
+        Some("red".to_owned())
     );
 }
 
@@ -369,6 +392,7 @@ fn tags_view_uses_native_explorer_context_menu(cx: &mut TestAppContext) {
 
     cx.update(|_, cx| {
         TagStore::global(cx).update(cx, |s, cx| {
+            s.create_tag("Later", TagColor::Orange, cx).unwrap();
             s.toggle(&[(alpha.clone(), false)], "red", cx);
         });
     });
@@ -393,7 +417,7 @@ fn tags_view_uses_native_explorer_context_menu(cx: &mut TestAppContext) {
 
     // Trigger ToggleTag(Orange) via Explorer's context menu command.
     view.update_in(cx, |v, window, cx| {
-        v.run_menu_command(MenuCommand::ToggleTag(TagColor::Orange), window, cx);
+        v.run_menu_command(MenuCommand::ToggleTag(1), window, cx);
     });
     refresh(cx);
 
@@ -406,7 +430,7 @@ fn tags_view_uses_native_explorer_context_menu(cx: &mut TestAppContext) {
     cx.simulate_mouse_up(row_pos, MouseButton::Right, Modifiers::none());
     refresh(cx);
     view.update_in(cx, |v, window, cx| {
-        v.run_menu_command(MenuCommand::ToggleTag(TagColor::Red), window, cx);
+        v.run_menu_command(MenuCommand::ToggleTag(0), window, cx);
     });
     refresh(cx);
     assert!(
@@ -426,7 +450,7 @@ fn open_containing_folder_menu_item_works_and_ctrl_opens_new_tab(cx: &mut TestAp
 
     cx.update(|_, cx| {
         TagStore::global(cx).update(cx, |s, cx| {
-            s.toggle(&[(gamma.clone(), false)], "cyan", cx);
+            s.toggle(&[(gamma.clone(), false)], "red", cx);
         });
     });
     refresh(cx);
@@ -459,7 +483,7 @@ fn open_containing_folder_menu_item_works_and_ctrl_opens_new_tab(cx: &mut TestAp
 
     // 2. In a multi-folder tag/search view, "Open containing folder" appears right above RevealInExplorer.
     ws.update_in(cx, |ws, window, cx| {
-        ws.open_tags_for_test(Some("cyan".to_owned()), window, cx);
+        ws.open_tags_for_test(Some("red".to_owned()), window, cx);
     });
     refresh(cx);
     let gamma_pos = bounds(cx, "name:gamma.rs").center();
@@ -519,7 +543,7 @@ fn open_containing_folder_menu_item_works_and_ctrl_opens_new_tab(cx: &mut TestAp
 
     // 4. Plain click (OpenContainingFolder) navigates the active tab directly to C:\work\sub and selects gamma.rs.
     ws.update_in(cx, |ws, window, cx| {
-        ws.open_tags_for_test(Some("cyan".to_owned()), window, cx);
+        ws.open_tags_for_test(Some("red".to_owned()), window, cx);
     });
     refresh(cx);
     let gamma_pos = bounds(cx, "name:gamma.rs").center();

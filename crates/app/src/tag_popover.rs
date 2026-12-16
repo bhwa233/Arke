@@ -32,6 +32,7 @@ pub(crate) struct TagPopover {
     input: Entity<TextInput>,
     targets: Vec<(PathBuf, bool)>,
     color: TagColor,
+    editing: Option<String>,
     _subscriptions: [Subscription; 2],
 }
 
@@ -71,7 +72,16 @@ impl TagPopover {
             input,
             targets,
             color: TagColor::Red,
+            editing: None,
             _subscriptions: subscriptions,
+        }
+    }
+
+    pub(crate) fn pick_color(&mut self, id: String, cx: &mut Context<Self>) {
+        if let Some(tag) = TagStore::global(cx).read(cx).index().def(&id) {
+            self.color = tag.color;
+            self.editing = Some(id);
+            cx.notify();
         }
     }
 
@@ -83,7 +93,7 @@ impl TagPopover {
     /// otherwise creates a new custom tag with the selected color and applies it to targets.
     fn submit(&mut self, cx: &mut Context<Self>) {
         let query = self.query(cx);
-        if query.is_empty() {
+        if self.editing.is_some() || query.is_empty() {
             cx.emit(TagPopoverEvent::Close);
             return;
         }
@@ -159,26 +169,16 @@ impl Render for TagPopover {
         let (listed, selection, can_create) = {
             let store = TagStore::global(cx).read(cx);
             let index = store.index();
-            let listed: Vec<TagDef> = if lower.is_empty() {
-                // Default list: all custom tags (built-in 8 colors are already one click away on
-                // the context menu strip).
-                index
-                    .defs()
-                    .iter()
-                    .filter(|d| !d.builtin)
-                    .cloned()
-                    .collect()
-            } else {
-                // Typing filters across all tags (custom + built-in).
-                index
-                    .defs()
-                    .iter()
-                    .filter(|d| d.display_name().to_lowercase().contains(&lower))
-                    .cloned()
-                    .collect()
-            };
+            let listed: Vec<TagDef> = index
+                .defs()
+                .iter()
+                .filter(|d| {
+                    self.editing.is_none() && d.display_name().to_lowercase().contains(&lower)
+                })
+                .cloned()
+                .collect();
             let selection = index.selection_state(&paths);
-            let can_create = !query.is_empty() && !index.has_name(&query);
+            let can_create = self.editing.is_none() && !query.is_empty() && !index.has_name(&query);
             (listed, selection, can_create)
         };
 
@@ -260,6 +260,11 @@ impl Render for TagPopover {
                 .hover(|s| s.bg(theme::wash_strong()))
                 .tooltip(crate::workspace::tooltip(color.label()))
                 .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                    if let Some(id) = &this.editing {
+                        TagStore::global(cx).update(cx, |s, cx| s.recolor_tag(id, color, cx));
+                        cx.emit(TagPopoverEvent::Close);
+                        return;
+                    }
                     this.color = color;
                     cx.notify();
                 }))
@@ -344,13 +349,16 @@ impl Render for TagPopover {
                 .child(clear_label)
         });
 
+        let heading = if self.editing.is_some() {
+            t!("tag.recolor")
+        } else {
+            t!("tag.add_new")
+        }
+        .into_owned();
         div()
             .id("tag-popover")
             .debug_selector(|| "tag-popover".to_owned())
-            .a11y(
-                gpui::Role::Dialog,
-                SharedString::from(t!("tag.add_new").into_owned()),
-            )
+            .a11y(gpui::Role::Dialog, SharedString::from(heading.clone()))
             .track_focus(&self.focus)
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
@@ -371,20 +379,22 @@ impl Render for TagPopover {
                 div()
                     .text_size(theme::fs_13())
                     .text_color(theme::text_muted())
-                    .child(t!("tag.add_new").into_owned()),
+                    .child(heading),
             )
-            .child(
-                div()
-                    .h(theme::h_ctl())
-                    .px(theme::s_8())
-                    .flex()
-                    .items_center()
-                    .rounded(theme::r_8())
-                    .bg(theme::wash_strong())
-                    .border_1()
-                    .border_color(theme::line_strong())
-                    .child(self.input.clone()),
-            )
+            .when(self.editing.is_none(), |d| {
+                d.child(
+                    div()
+                        .h(theme::h_ctl())
+                        .px(theme::s_8())
+                        .flex()
+                        .items_center()
+                        .rounded(theme::r_8())
+                        .bg(theme::wash_strong())
+                        .border_1()
+                        .border_color(theme::line_strong())
+                        .child(self.input.clone()),
+                )
+            })
             .when(!tag_rows.is_empty(), |d| {
                 d.child(
                     div()

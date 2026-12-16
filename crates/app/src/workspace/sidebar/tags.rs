@@ -87,7 +87,7 @@ fn add_tag_button(cx: &mut Context<Sidebar>) -> impl IntoElement + use<> {
 
 impl Sidebar {
     /// Tags section: collapsible heading (with `+` to add custom tags) and all tags in user order
-    /// (8 built-ins + custom tags below, freely drag-reorderable with smooth FLIP slides).
+    /// (freely drag-reorderable with smooth FLIP slides).
     #[expect(
         clippy::too_many_lines,
         reason = "renders the Tags heading, drag-reorderable rows, inline rename box and row menu"
@@ -225,6 +225,10 @@ impl Sidebar {
                                 t!("menu.rename").into_owned().into(),
                                 SidebarAction::RenameTag(id_menu.clone()),
                             ),
+                            (
+                                t!("tag.recolor").into_owned().into(),
+                                SidebarAction::RecolorTag(id_menu.clone(), e.position),
+                            ),
                         ];
                         if count > 0 {
                             items.push((
@@ -234,12 +238,10 @@ impl Sidebar {
                                 SidebarAction::ClearTag(id_menu.clone()),
                             ));
                         }
-                        if !builtin {
-                            items.push((
-                                t!("tag.delete_tag").into_owned().into(),
-                                SidebarAction::DeleteTag(id_menu.clone()),
-                            ));
-                        }
+                        items.push((
+                            t!("tag.delete_tag").into_owned().into(),
+                            SidebarAction::DeleteTag(id_menu.clone()),
+                        ));
                         this.open_sidebar_menu(e.position, items, cx);
                     }),
                 );

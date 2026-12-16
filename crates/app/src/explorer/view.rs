@@ -51,15 +51,15 @@ enum Tone {
 
 /// Outlines the pane the search box is searching, while it's typed in. Drawn over the paper; it
 /// takes no clicks.
-/// Split view: thin accent bar along the top edge of the active pane, inside the unified paper.
-pub(crate) fn active_outline() -> impl IntoElement {
+/// Split view: match the active pane's outline to its sidebar group.
+pub(crate) fn active_outline(deck_accent: Option<gpui::Rgba>) -> impl IntoElement {
     div()
         .debug_selector(|| "active-pane-outline".to_owned())
         .absolute()
         .inset_0()
         .rounded(theme::r_paper())
         .border_1()
-        .border_color(theme::signal_line())
+        .border_color(deck_accent.unwrap_or_else(theme::signal_line))
 }
 
 /// Split view: a faint wash of the accent over the active pane's paper, drawn under everything
@@ -361,7 +361,7 @@ impl Render for Explorer {
                             )
                             .children(self.render_preview_appearing(window, cx)),
                     )
-                    .children((self.pane.split && self.pane.active).then(active_outline))
+                    .children((self.pane.split && self.pane.active).then(|| active_outline(self.pane.deck_accent)))
                     .children(searching.then(|| search_outline(self.pane.split)))
                     .children(self.render_toast_stack(cx)),
             )

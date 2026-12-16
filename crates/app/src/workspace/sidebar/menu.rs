@@ -91,7 +91,7 @@ pub(super) const fn menu_glyph(action: &SidebarAction) -> Option<Icon> {
         A::OpenCommandPalette => Icon::Bolt,
         A::TabsToSide => Icon::TabsSide,
         A::ReopenClosedTab | A::RestoreAllRecycled => Icon::Restore,
-        A::OpenTags(_) => Icon::Tag,
+        A::OpenTags(_) | A::RecolorTag(..) => Icon::Tag,
         A::Unsplit(_)
         | A::OpenBeside(_)
         | A::SplitTab(..)
@@ -183,6 +183,7 @@ fn access_name(label: &str, action: &SidebarAction) -> Option<&'static str> {
         A::HidePlace(_) => "hide_place",
         A::OpenTags(_)
         | A::AddCustomTag(_)
+        | A::RecolorTag(..)
         | A::ClearTag(_)
         | A::DeleteTag(_)
         | A::MoveTab(..)
@@ -247,6 +248,7 @@ const fn menu_group(action: &SidebarAction) -> u8 {
         | A::RevealFile(_)
         | A::ShelfReveal(_) => 0,
         A::RenameTag(_)
+        | A::RecolorTag(..)
         | A::TogglePin(_)
         | A::MoveToList(_)
         | A::MoveToTiles(_)

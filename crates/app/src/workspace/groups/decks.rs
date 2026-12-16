@@ -179,6 +179,12 @@ impl Workspace {
 }
 
 impl Deck {
+    pub(crate) fn accent(number: usize) -> gpui::Rgba {
+        let colors = crate::tags::TagColor::ALL;
+        let color = colors[(number - 1) % colors.len()].color();
+        crate::theme::accent_preview(u32::from(color) >> 8)
+    }
+
     pub(crate) fn title(&self) -> String {
         self.name
             .clone()

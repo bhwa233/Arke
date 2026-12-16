@@ -1,9 +1,6 @@
 //! Color and custom tags for files and folders (8 preset colors + custom named tags).
 //!
-//! - Eight built-in color tags (Red, Orange, Yellow, Green, Cyan, Blue, Purple, Gray) plus any
-//!   number of user-created custom tags (`TagDef` with name + color).
-//! - Tag definitions keep an explicit display order (`defs`) so users can drag-reorder tags in the
-//!   sidebar; new custom tags start after the built-ins.
+//! - New profiles start with a removable red tag. Definitions retain their sidebar order.
 //! - Tagging stores only paths and tag IDs; nothing on disk is moved or copied.
 //! - Kept across restarts in `%APPDATA%\Arke\tags.json`, read and written on background threads
 //!   only (atomic replace via `arke_core::fs::replace_file`).
@@ -31,7 +28,7 @@ pub(crate) const MAX_ITEMS: usize = 10_000;
 /// Maximum length of a custom tag name (in characters).
 const NAME_MAX: usize = 48;
 /// File format version (`defs` + `items` referencing tag IDs).
-const FILE_VERSION: u32 = 2;
+const FILE_VERSION: u32 = 3;
 
 /// The eight preset tag colors, in canonical display order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
@@ -110,7 +107,7 @@ pub(crate) struct TagDef {
     pub(crate) name: String,
     /// Dot color from the 8-color preset palette.
     pub(crate) color: TagColor,
-    /// Built-in color tags cannot be deleted (clearing their custom name restores the default).
+    /// A blank name uses the localized color label for an original preset.
     #[serde(default)]
     pub(crate) builtin: bool,
 }
@@ -173,8 +170,7 @@ pub(crate) fn clean_name(raw: &str) -> String {
 
 /// In-memory tag index without GPUI or file I/O.
 ///
-/// `defs` holds all tag definitions in user display order (8 built-ins first by default, custom
-/// tags appended below, freely reorderable). `items` stores tagged paths in recency order paired
+/// `defs` holds the tags in display order. `items` stores tagged paths in recency order paired
 /// with a `folder_key` map for O(1) lookups during file-list rendering.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct TagIndex {
@@ -187,7 +183,7 @@ pub(crate) struct TagIndex {
 impl Default for TagIndex {
     fn default() -> Self {
         Self {
-            defs: TagColor::ALL.into_iter().map(TagDef::builtin).collect(),
+            defs: vec![TagDef::builtin(TagColor::Red)],
             items: Vec::new(),
             by_key: HashMap::new(),
             next_id: 1,
@@ -223,15 +219,6 @@ impl TagIndex {
         self.by_key.reserve(self.items.len());
         for (ix, item) in self.items.iter().enumerate() {
             self.by_key.insert(folder_key(&item.path), ix);
-        }
-    }
-
-    /// Ensures all 8 built-in tags exist in `defs` (appending any missing ones in canonical order).
-    fn ensure_builtins(&mut self) {
-        for color in TagColor::ALL {
-            if !self.defs.iter().any(|d| d.id == color.key()) {
-                self.defs.push(TagDef::builtin(color));
-            }
         }
     }
 
@@ -402,10 +389,9 @@ impl TagIndex {
         true
     }
 
-    #[cfg(test)]
-    /// Changes the color of a custom tag.
+    /// Keep the tag ID stable when its color changes.
     pub(crate) fn recolor_tag(&mut self, id: &str, color: TagColor) -> bool {
-        let Some(def) = self.defs.iter_mut().find(|d| d.id == id && !d.builtin) else {
+        let Some(def) = self.defs.iter_mut().find(|d| d.id == id) else {
             return false;
         };
         if def.color == color {
@@ -415,9 +401,9 @@ impl TagIndex {
         true
     }
 
-    /// Deletes a custom tag and removes it from all tagged items. Built-in tags cannot be deleted.
+    /// Deletes a definition and its associations, leaving the files untouched.
     pub(crate) fn delete_tag(&mut self, id: &str) -> bool {
-        let Some(pos) = self.defs.iter().position(|d| d.id == id && !d.builtin) else {
+        let Some(pos) = self.defs.iter().position(|d| d.id == id) else {
             return false;
         };
         self.defs.remove(pos);
@@ -666,7 +652,7 @@ struct StoredFile {
     items: Vec<TaggedItem>,
 }
 
-/// Parses a v2 tags file; older/mismatched versions start fresh with the 8 built-in tags.
+/// Version 2 always supplied eight presets. Version 3 stores the exact list, including an empty one.
 fn parse(bytes: &[u8], path: &Path) -> Result<TagIndex, TagError> {
     let bytes = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(bytes);
     let value: serde_json::Value =
@@ -674,7 +660,8 @@ fn parse(bytes: &[u8], path: &Path) -> Result<TagIndex, TagError> {
             path: path.to_path_buf(),
             source,
         })?;
-    if value.get("version").and_then(serde_json::Value::as_u64) != Some(u64::from(FILE_VERSION)) {
+    let version = value.get("version").and_then(serde_json::Value::as_u64);
+    if version != Some(2) && version != Some(u64::from(FILE_VERSION)) {
         return Ok(TagIndex::default());
     }
     let mut defs: Vec<TagDef> = Vec::new();
@@ -707,12 +694,21 @@ fn parse(bytes: &[u8], path: &Path) -> Result<TagIndex, TagError> {
         by_key: HashMap::new(),
         next_id: 1,
     };
-    index.ensure_builtins();
+    if version == Some(2) {
+        let used: HashSet<_> = items.iter().flat_map(|i| &i.tags).collect();
+        index.defs.retain(|d| {
+            !d.builtin
+                || d.id == "red"
+                || !d.name.is_empty()
+                || d.id != d.color.key()
+                || used.contains(&d.id)
+        });
+    }
     index.upsert_items(items);
     Ok(index)
 }
 
-/// Reads the file; a missing file is an empty index with the 8 built-in tags.
+/// Reads the file; a missing file is a new index with just red.
 pub(crate) fn load(path: &Path) -> Result<TagIndex, TagError> {
     match std::fs::read(path) {
         Ok(bytes) => parse(&bytes, path),
@@ -859,6 +855,14 @@ impl TagStore {
             true
         } else {
             false
+        }
+    }
+
+    pub(crate) fn recolor_tag(&mut self, id: &str, color: TagColor, cx: &mut Context<Self>) {
+        if self.index.recolor_tag(id, color) {
+            self.edited = true;
+            self.schedule_save(cx);
+            cx.notify();
         }
     }
 
@@ -1039,7 +1043,8 @@ mod tests {
     #[test]
     fn toggle_adds_and_removes_multiple_tags() {
         let mut idx = TagIndex::default();
-        assert_eq!(idx.defs().len(), 8);
+        assert_eq!(idx.defs(), &[TagDef::builtin(TagColor::Red)]);
+        idx.defs.push(TagDef::builtin(TagColor::Cyan));
         let a = (p(r"C:\docs\a.txt"), false);
         let b = (p(r"C:\docs\b.txt"), false);
 
@@ -1071,7 +1076,6 @@ mod tests {
         let tag = idx.create_tag("  test  ", TagColor::Red).unwrap();
         assert_eq!(tag.name, "test");
         assert!(!tag.builtin);
-        // Appended after the 8 built-ins.
         assert_eq!(idx.defs().last().unwrap().id, tag.id);
         // Duplicate name rejected (case-insensitive).
         assert!(idx.create_tag("TEST", TagColor::Blue).is_none());
@@ -1091,10 +1095,60 @@ mod tests {
         );
 
         // Deleting removes the tag from definitions and from all items.
-        assert!(!idx.delete_tag("red"), "built-ins cannot be deleted");
+        assert!(idx.delete_tag("red"));
         assert!(idx.delete_tag(&tag.id));
         assert!(idx.def(&tag.id).is_none());
         assert!(idx.is_empty());
+    }
+
+    #[test]
+    fn deleting_the_last_preset_survives_reload() {
+        let mut idx = TagIndex::default();
+        let path = p("a.txt");
+        assert!(idx.toggle(&[(path.clone(), false)], "red"));
+        assert!(idx.recolor_tag("red", TagColor::Blue));
+        assert_eq!(idx.dots_of(&path)[0].0, TagColor::Blue);
+        assert!(idx.delete_tag("red"));
+        assert!(idx.items().is_empty());
+        let bytes = serde_json::to_vec(&StoredFile {
+            version: FILE_VERSION,
+            defs: idx.defs,
+            items: idx.items,
+        })
+        .unwrap();
+        assert!(
+            parse(&bytes, Path::new("tags.json"))
+                .unwrap()
+                .defs()
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn migrate_preserves_used_renamed_and_custom_tags() {
+        let mut idx = TagIndex {
+            defs: TagColor::ALL.into_iter().map(TagDef::builtin).collect(),
+            ..TagIndex::default()
+        };
+        idx.rename_tag("blue", "Projects");
+        idx.toggle(&[(p("a.txt"), false)], "orange");
+        let custom = idx.create_tag("Later", TagColor::Red).unwrap();
+        let bytes = serde_json::to_vec(&StoredFile {
+            version: 2,
+            defs: idx.defs,
+            items: idx.items,
+        })
+        .unwrap();
+        let loaded = parse(&bytes, Path::new("tags.json")).unwrap();
+        assert_eq!(
+            loaded
+                .defs()
+                .iter()
+                .map(|d| d.id.as_str())
+                .collect::<Vec<_>>(),
+            ["red", "orange", "blue", custom.id.as_str()]
+        );
+        assert_eq!(loaded.tag_ids_of(Path::new("a.txt")), ["orange"]);
     }
 
     #[test]
@@ -1103,7 +1157,8 @@ mod tests {
         let file = tmp.path().join("tags.json");
         let mut idx = TagIndex::default();
         let custom = idx.create_tag("Sprint", TagColor::Cyan).unwrap();
-        assert!(idx.move_tag(&custom.id, "orange"));
+        assert!(idx.move_tag(&custom.id, "red"));
+        idx.defs.push(TagDef::builtin(TagColor::Blue));
         idx.toggle(&[(p(r"C:\a\report.pdf"), false)], &custom.id);
         idx.toggle(&[(p(r"C:\a\report.pdf"), false)], "red");
         idx.toggle(&[(p(r"D:\Photos"), true)], "blue");
@@ -1118,14 +1173,14 @@ mod tests {
         assert_eq!(loaded.defs(), idx.defs());
         assert_eq!(loaded.items(), idx.items());
 
-        // Old v1 file is ignored cleanly and starts with default 8 built-ins.
+        // Old v1 file is ignored cleanly and starts with red.
         std::fs::write(
             &file,
             br#"{"version":1,"items":[{"path":"C:\\x","tags":["red"]}]}"#,
         )
         .unwrap();
         let fresh = load(&file).unwrap();
-        assert_eq!(fresh.defs().len(), 8);
+        assert_eq!(fresh.defs().len(), 1);
         assert!(fresh.is_empty());
     }
 }

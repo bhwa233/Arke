@@ -510,36 +510,33 @@ impl Explorer {
     fn render_tag_strip(
         menu: &ContextMenu,
         level: usize,
-        state: super::TagMenuState,
+        state: &super::TagMenuState,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let owner = menu.owner;
-        let items = crate::tags::TagColor::ALL
-            .into_iter()
+        let items = state
+            .defs
+            .iter()
             .map(Some)
             .chain([None])
-            .map(|color| {
-                let all_on = color.is_some_and(|c| state.all_has(c));
+            .enumerate()
+            .map(|(ix, tag)| {
+                let all_on = tag.is_some_and(|d| state.selected.all.contains(&d.id));
                 let dot = div()
                     .size(theme::tag_swatch())
                     .flex()
                     .items_center()
                     .justify_center()
                     .rounded(theme::R_FULL);
-                let (item, label, command, dot) = if let Some(color) = color {
-                    let fill = color.color();
-                    let label = crate::tags::TagStore::global_ref(cx)
-                        .and_then(|s| {
-                            s.index()
-                                .def(color.key())
-                                .map(crate::tags::TagDef::display_name)
-                        })
-                        .unwrap_or_else(|| color.label());
+                let (item, label, command, dot) = if let Some(def) = tag {
+                    let fill = def.color.color();
+                    let label = def.display_name();
+                    let id = def.id.clone();
                     let item = div()
-                        .id(("menu-tag", color.index()))
-                        .debug_selector(move || format!("menu-tag-{}", color.key()))
+                        .id(("menu-tag", ix))
+                        .debug_selector(move || format!("menu-tag-{id}"))
                         .when(all_on, |d| d.bg(theme::tag_wash(fill)))
-                        .when(!all_on && state.some_has(color), |d| {
+                        .when(!all_on && state.selected.some.contains(&def.id), |d| {
                             d.border_1().border_color(fill)
                         });
                     let dot = dot.bg(fill).when(all_on, |d| {
@@ -550,7 +547,7 @@ impl Explorer {
                                 .text_color(theme::on_tag(fill)),
                         )
                     });
-                    (item, label, MenuCommand::ToggleTag(color), dot)
+                    (item, label, MenuCommand::ToggleTag(ix), dot)
                 } else {
                     let item = div()
                         .id("menu-tag-add")
@@ -603,9 +600,12 @@ impl Explorer {
             .py(theme::s_6())
             .flex()
             .items_center()
-            .justify_between()
+            .flex_wrap()
             .gap(theme::s_4())
             .children(items)
+            .when(state.defs.is_empty(), |d| {
+                d.child(t!("tag.add_new").into_owned())
+            })
             .into_any_element()
     }
 
@@ -757,7 +757,7 @@ impl Explorer {
             );
         }
         if let MenuEntry::Tags(state) = entry {
-            return Self::render_tag_strip(menu, level, *state, cx);
+            return Self::render_tag_strip(menu, level, state, cx);
         }
         let Some(RowParts {
             label,

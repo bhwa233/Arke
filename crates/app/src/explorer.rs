@@ -801,6 +801,7 @@ pub(crate) enum ExplorerEvent {
 )]
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct PaneInfo {
+    pub(crate) deck_accent: Option<gpui::Rgba>,
     pub(crate) group_count: usize,
     /// The tab is split into two panes.
     pub(crate) split: bool,
@@ -838,6 +839,7 @@ pub(crate) struct PaneInfo {
 impl Default for PaneInfo {
     fn default() -> Self {
         Self {
+            deck_accent: None,
             group_count: 1,
             split: false,
             active: true,
