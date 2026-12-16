@@ -14,6 +14,9 @@ fn tabs_open_switch_and_close(cx: &mut TestAppContext) {
     wait_until(cx, &first, "load", loaded(r"C:\t"));
 
     // Ctrl+T then Enter: the first item opens a new tab on the current folder.
+    super::tabs::change(cx, |s| {
+        s.new_tab = crate::settings::NewTabAction::GoToFolder;
+    });
     cx.simulate_keystrokes("ctrl-t");
     cx.run_until_parked();
     cx.simulate_keystrokes("enter");
