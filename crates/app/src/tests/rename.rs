@@ -478,9 +478,9 @@ fn click_to_rename_in_icons_and_column_views(cx: &mut TestAppContext) {
     }
 }
 
-/// #89: search results can't be renamed, so clicking a result's name again doesn't either.
+/// A repeated click still opens a hit. Explicit rename keeps it even when it stops matching.
 #[gpui::test]
-fn click_to_rename_not_in_search_results(cx: &mut TestAppContext) {
+fn search_rename_keeps_the_hit_and_supports_undo(cx: &mut TestAppContext) {
     use gpui::Modifiers;
     let (view, cx) = click_rename_setup(cx, Arc::default());
     let report = name_at(cx, "name:report.docx");
@@ -498,6 +498,18 @@ fn click_to_rename_not_in_search_results(cx: &mut TestAppContext) {
     }
     assert_eq!(renaming(&view, cx), None);
     assert!(view.update(cx, |v, _| v.search.mode));
+    cx.simulate_keystrokes("f2");
+    assert!(renaming(&view, cx).is_some());
+    cx.simulate_input("budget");
+    cx.simulate_keystrokes("enter");
+    wait_until(cx, &view, "renamed hit", |v| {
+        final_hits(v) == ["budget.docx"]
+    });
+    assert!(view.update(cx, |v, _| v.search.mode));
+    cx.simulate_keystrokes("ctrl-z");
+    wait_until(cx, &view, "original hit", |v| {
+        final_hits(v) == ["report.docx"]
+    });
 }
 
 /// A name longer than any folder can hold (256 characters pasted into the box, #645) is cut to

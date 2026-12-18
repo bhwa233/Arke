@@ -49,6 +49,8 @@ pub(crate) struct Search {
     /// Deleted or moved away since the walk started: the walk doesn't watch for changes, so
     /// hits at or below these are left out of every result until the next fresh walk.
     pub(super) gone: Vec<PathBuf>,
+    /// A walk can send another snapshot using names it saw before a rename.
+    renamed: std::collections::HashMap<Arc<str>, Arc<SearchHit>>,
     /// The keyboard cursor in the results.
     pub(crate) cursor: Option<usize>,
     /// The results list's scroll position.
@@ -69,6 +71,7 @@ impl Search {
             sort: None,
             relevance: None,
             gone: Vec::new(),
+            renamed: std::collections::HashMap::new(),
             cursor: None,
             scroll: UniformListScrollHandle::new(),
         }
@@ -85,12 +88,92 @@ impl Search {
         self.sort = None;
         self.relevance = None;
         self.gone.clear();
+        self.renamed.clear();
         self.cursor = None;
         self.global = false;
     }
 }
 
 impl Explorer {
+    pub(super) fn rename_search_hits(&mut self, renamed: &[(PathBuf, PathBuf)]) {
+        let Some(results) = self.search.results.as_mut() else {
+            return;
+        };
+        let root = &results.root;
+        let paths: std::collections::HashMap<_, _> = renamed
+            .iter()
+            .map(|(from, to)| (from.as_path(), to))
+            .collect();
+        let remap = |rel: &Arc<str>| {
+            let path = root.join(&**rel);
+            let mut changed = false;
+            let mut next = path.clone();
+            for ancestor in path.ancestors() {
+                if let Some(to) = paths.get(ancestor) {
+                    let rest = next.strip_prefix(ancestor).ok()?;
+                    next = if rest.as_os_str().is_empty() {
+                        (*to).clone()
+                    } else {
+                        to.join(rest)
+                    };
+                    changed = true;
+                }
+            }
+            if !changed {
+                return None;
+            }
+            let relative = next.strip_prefix(root).unwrap_or(&next);
+            Some(Arc::<str>::from(relative.to_str()?))
+        };
+        let pending = &mut self.search.renamed;
+        let searching = results.searching;
+        let mut update = |hits: &mut Arc<Vec<Arc<SearchHit>>>| {
+            for hit in Arc::make_mut(hits) {
+                if let Some(rel) = remap(&hit.rel) {
+                    let leaf = arke_core::tree::leaf(&rel);
+                    let entry = if leaf == &*hit.entry.name {
+                        hit.entry.clone()
+                    } else {
+                        hit.entry.renamed(leaf).with_mode(hit.entry.mode)
+                    };
+                    let next = Arc::new(SearchHit {
+                        rel,
+                        entry,
+                        snippet: hit.snippet.clone(),
+                    });
+                    if searching {
+                        pending.insert(Arc::clone(&hit.rel), Arc::clone(&next));
+                    }
+                    *hit = next;
+                }
+            }
+        };
+        update(&mut results.hits);
+        if let Some(tv) = &mut self.tag_view {
+            tv.retained = results
+                .hits
+                .iter()
+                .map(|hit| PathBuf::from(&*hit.rel))
+                .collect();
+        }
+        if let Some(all) = &mut self.pc_query.snapshot {
+            update(&mut all.hits);
+        }
+        if let Some(hits) = &mut self.search.relevance {
+            update(hits);
+        }
+        let pick = &mut self.search_pick.selection;
+        let selected: Vec<_> = pick
+            .names()
+            .map(|n| remap(n).unwrap_or_else(|| Arc::clone(n)))
+            .collect();
+        let cursor = pick
+            .cursor()
+            .map(|n| remap(n).unwrap_or_else(|| Arc::clone(n)));
+        pick.select_names(selected);
+        pick.set_cursor_name(cursor);
+    }
+
     pub(super) fn set_search_mode(&mut self, on: bool, cx: &mut Context<Self>) {
         if self.in_tag_view() {
             return;
@@ -115,7 +198,9 @@ impl Explorer {
     /// Updates the subfolder search for the current query and folder. Rewalks only when the root or
     /// hidden setting changes.
     pub(super) fn update_search(&mut self, cx: &mut Context<Self>) {
-        if self.in_tag_view() {
+        self.search.renamed.clear();
+        if let Some(tv) = &mut self.tag_view {
+            tv.retained.clear();
             self.refresh_tag_view(false, cx);
             return;
         }
@@ -196,6 +281,17 @@ impl Explorer {
             self.reset_search_pick();
             cx.notify();
             return;
+        }
+        let mut results = results;
+        if !self.search.renamed.is_empty() {
+            for hit in Arc::make_mut(&mut results.hits) {
+                if let Some(new) = self.search.renamed.get(&hit.rel) {
+                    *hit = Arc::clone(new);
+                }
+            }
+            if !results.searching {
+                self.search.renamed.clear();
+            }
         }
         let results = self.without_gone(results);
         let results = self.arrange_results(results);

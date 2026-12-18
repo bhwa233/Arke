@@ -517,7 +517,7 @@ fn file(search: bool) -> Vec<MenuEntry> {
     }
     rows.push(open_with_submenu(&[]));
     rows.push(item(file_pin_label(false), None, C::TogglePin));
-    closing_rows(&mut rows, false, !search);
+    closing_rows(&mut rows, false, true);
     rows
 }
 

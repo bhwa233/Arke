@@ -910,7 +910,20 @@ impl TagStore {
     }
 
     pub(crate) fn rename_path(&mut self, from: &Path, to: PathBuf, cx: &mut Context<Self>) -> bool {
-        if self.index.rename_path(from, to) {
+        let children: Vec<_> = self
+            .index
+            .items
+            .iter()
+            .filter_map(|item| {
+                let rest = item.path.strip_prefix(from).ok()?;
+                (!rest.as_os_str().is_empty()).then(|| (item.path.clone(), to.join(rest)))
+            })
+            .collect();
+        let mut changed = self.index.rename_path(from, to);
+        for (old, new) in children {
+            changed |= self.index.rename_path(&old, new);
+        }
+        if changed {
             self.edited = true;
             self.schedule_save(cx);
             cx.notify();

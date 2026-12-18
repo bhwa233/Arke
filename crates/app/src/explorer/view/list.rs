@@ -1644,7 +1644,9 @@ impl Explorer {
             .map(|row| decor.dress(row))
             // The Name column, as wide as the header's. A content match shows its line
             // after the name.
-            .child(
+            .child(if let Some(edit) = self.renaming.as_ref().filter(|r| r.name == hit.rel) {
+                self.name_column(ix, entry, Some((edit.input.clone(), edit.problem)), decor, cx).into_any_element()
+            } else {
                 self.name_block()
                     .children(check)
                     .child(decor.visual(
@@ -1690,8 +1692,9 @@ impl Explorer {
                             .children(tag_dots)
                             // At the end of the column, where Details has it.
                             .children(decor.state_badge(ix).map(gpui::Styled::ml_auto)),
-                    ),
-            )
+                    )
+                .into_any_element()
+            })
             .child(Self::location_cell(ix, &hit.rel, location, cx))
             .child(
                 date_cell(

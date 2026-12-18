@@ -184,6 +184,65 @@ fn select_both_reports(view: &Entity<Explorer>, cx: &mut VisualTestContext) {
     );
 }
 
+#[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
+fn search_batch_rename_keeps_each_parent_and_selection(cx: &mut TestAppContext) {
+    let shell = Arc::new(FakeShell::default());
+    let (view, cx) = search(cx, same_names(), Arc::clone(&shell), "report", 3);
+    select_both_reports(&view, cx);
+    cx.simulate_keystrokes("f2 ctrl-a");
+    cx.simulate_input("budget.txt");
+    cx.simulate_keystrokes("enter");
+    let expected = [r"docs\budget (1).txt", r"notes\budget (2).txt"];
+    wait_until(cx, &view, "both renamed", |v| {
+        final_hits(v).starts_with(&expected.map(String::from))
+    });
+    assert_eq!(selected(&view, cx), expected);
+    assert_eq!(
+        shell.ops(),
+        [FileOp::RenameMany {
+            items: vec![
+                (
+                    PathBuf::from(r"C:\s\docs\report.txt"),
+                    "budget (1).txt".into()
+                ),
+                (
+                    PathBuf::from(r"C:\s\notes\report.txt"),
+                    "budget (2).txt".into()
+                ),
+            ],
+        }]
+    );
+}
+
+#[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
+fn rename_only_the_selected_report_in_its_own_folder(cx: &mut TestAppContext) {
+    let shell = Arc::new(FakeShell::default());
+    let (view, cx) = search(cx, same_names(), Arc::clone(&shell), "report", 3);
+    click(cx, r"location:notes\report.txt", Modifiers::none());
+    let ix = hit_index(&view, cx, r"notes\report.txt");
+    cx.simulate_keystrokes("f2 escape");
+    assert!(shell.ops().is_empty());
+    cx.simulate_keystrokes("f2");
+    cx.simulate_input("budget");
+    cx.simulate_keystrokes("enter");
+    wait_until(cx, &view, "renamed report", |v| {
+        final_hits(v)[ix] == r"notes\budget.txt"
+    });
+    assert_eq!(selected(&view, cx), [r"notes\budget.txt"]);
+    assert_eq!(
+        shell.ops(),
+        [FileOp::Rename {
+            path: PathBuf::from(r"C:\s\notes\report.txt"),
+            new_name: "budget.txt".into(),
+        }]
+    );
+    assert!(view.update(cx, |v, _| {
+        final_hits(v).contains(&r"docs\report.txt".to_owned())
+    }));
+}
+
 /// Until something is picked the first hit counts as selected, as it always did; Ctrl+A in the
 /// list then selects every hit, the same name in two folders included.
 #[gpui::test]

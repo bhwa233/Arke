@@ -2539,6 +2539,23 @@ impl Explorer {
         cx: &mut Context<Self>,
     ) {
         if self.search.mode {
+            let Some(ix) = self.search.cursor else { return };
+            let Some(keys) = self.search_keys() else {
+                return;
+            };
+            let Some(entry) = keys.get(ix) else { return };
+            let batch = if self.search_pick.selection.contains(&entry.name) {
+                keys.iter()
+                    .filter(|e| self.search_pick.selection.contains(&e.name))
+                    .map(|e| Arc::clone(&e.name))
+                    .collect()
+            } else {
+                Vec::new()
+            };
+            self.start_rename(Arc::clone(&entry.name), window, cx);
+            if let Some(edit) = &mut self.renaming {
+                edit.batch = batch;
+            }
             return;
         }
         let name = self
@@ -2571,6 +2588,14 @@ impl Explorer {
         }
     }
 
+    fn rename_entries(&mut self) -> Option<Arc<Vec<arke_core::Entry>>> {
+        if self.search.mode {
+            self.search_keys()
+        } else {
+            self.view()
+        }
+    }
+
     pub(super) fn start_rename(
         &mut self,
         name: Arc<str>,
@@ -2589,7 +2614,7 @@ impl Explorer {
         cx: &mut Context<Self>,
     ) {
         let Some(entry) = self
-            .view()
+            .rename_entries()
             .and_then(|v| v.iter().find(|e| e.name == name).cloned())
         else {
             return;
@@ -2601,10 +2626,14 @@ impl Explorer {
         }
         // Nested tree rows are named by their relative path; only the file name is edited. A
         // folder named by its desktop.ini is renamed by that name, as in File Explorer (#370).
-        let leaf = entry
-            .shown
-            .as_deref()
-            .unwrap_or_else(|| arke_core::tree::leaf(&name));
+        let leaf = if self.search.mode {
+            arke_core::tree::leaf(&name)
+        } else {
+            entry
+                .shown
+                .as_deref()
+                .unwrap_or_else(|| arke_core::tree::leaf(&name))
+        };
         // With extensions hidden, the box holds only the stem, as in File Explorer, so the
         // extension can't be edited by mistake; it is put back on commit. A shortcut's never
         // shows, so it never is in the box either (#889).
@@ -2652,13 +2681,22 @@ impl Explorer {
                 }),
             ];
         // Make this row the only selection and scroll it into view.
-        if let Some(view) = self.view()
+        if let Some(view) = self.rename_entries()
             && let Some(ix) = view.iter().position(|e| e.name == name)
         {
-            self.selection.select_only(&view, ix);
-            self.cursor = Some(ix);
-            self.follow_current();
-            self.scroll_to_index(ix, ScrollStrategy::Nearest);
+            if self.search.mode {
+                if !self.search_pick.selection.contains(&name) {
+                    self.search_select_only(ix);
+                }
+                self.search
+                    .scroll
+                    .scroll_to_item(self.search_row_of(ix), ScrollStrategy::Nearest);
+            } else {
+                self.selection.select_only(&view, ix);
+                self.cursor = Some(ix);
+                self.follow_current();
+                self.scroll_to_index(ix, ScrollStrategy::Nearest);
+            }
         }
         self.renaming = Some(Renaming {
             name,
@@ -2739,10 +2777,11 @@ impl Explorer {
         let Some(renaming) = self.renaming.as_ref() else {
             return;
         };
+        let name = Arc::clone(&renaming.name);
         let next = if renaming.batch.len() > 1 {
             None
         } else {
-            self.neighbor_in_view(&renaming.name, forward)
+            self.neighbor_in_view(&name, forward)
         };
         let committed = self.commit_rename_inner(next.is_some(), window, cx);
         if committed && let Some(next) = next {
@@ -2751,8 +2790,8 @@ impl Explorer {
     }
 
     /// The name of the item next to `name` in the list shown.
-    fn neighbor_in_view(&self, name: &str, forward: bool) -> Option<Arc<str>> {
-        let view = self.view()?;
+    fn neighbor_in_view(&mut self, name: &str, forward: bool) -> Option<Arc<str>> {
+        let view = self.rename_entries()?;
         let ix = view.iter().position(|e| &*e.name == name)?;
         let next = if forward { ix + 1 } else { ix.checked_sub(1)? };
         view.get(next).map(|e| Arc::clone(&e.name))
@@ -2798,7 +2837,8 @@ impl Explorer {
             typed.push_str(&renaming.hidden_ext);
         }
         let new_name = typed.trim().to_owned();
-        if renaming.batch.len() <= 1
+        if !self.search.mode
+            && renaming.batch.len() <= 1
             && let Some(shown) = self.view().and_then(|v| {
                 v.iter()
                     .find(|e| e.name == renaming.name)
@@ -2829,7 +2869,12 @@ impl Explorer {
             return false;
         }
         focus_list(window, cx);
-        let Some(dir) = self.current_path().map(PathBuf::from) else {
+        let dir = if self.search.mode {
+            self.search.results.as_ref().map(|r| r.root.clone())
+        } else {
+            self.current_path().map(PathBuf::from)
+        };
+        let Some(dir) = dir else {
             return false;
         };
         if renaming.batch.len() > 1 {
@@ -2843,7 +2888,7 @@ impl Explorer {
         // it. Not when the rename ended because another item was clicked: the selection stays on
         // that one, as in File Explorer (#874).
         let clicked_away = !self.selection.contains(&renaming.name);
-        let select = if moving_on || clicked_away {
+        let select = if self.search.mode || moving_on || clicked_away {
             Vec::new()
         } else {
             self.selection.select_name(Arc::clone(&new_name_arc));
@@ -2859,14 +2904,10 @@ impl Explorer {
         let path = dir.join(&*renaming.name);
         // Confirm extension changes on files (can be disabled in settings). Folders have no
         // extension.
-        let is_file = self
-            .view()
-            .and_then(|v| {
-                v.iter()
-                    .find(|e| e.name == renaming.name)
-                    .map(|e| !e.is_dir_like())
-            })
-            .unwrap_or(false);
+        let is_file = self.rename_entries().is_some_and(|v| {
+            v.iter()
+                .any(|e| e.name == renaming.name && !e.is_dir_like())
+        });
         let warn = crate::settings::SettingsStore::global(cx)
             .read(cx)
             .settings
@@ -2878,7 +2919,7 @@ impl Explorer {
         }
         self.rename_in_flight = Some(RenameInFlight {
             from: path.clone(),
-            to: dir.join(&new_name),
+            to: path.with_file_name(&new_name),
             open: None,
         });
         self.run_op(FileOp::Rename { path, new_name }, follow, cx);
@@ -2930,7 +2971,9 @@ impl Explorer {
         typed: &str,
         cx: &mut Context<Self>,
     ) {
-        let Some(view) = self.view() else { return };
+        let Some(view) = self.rename_entries() else {
+            return;
+        };
         let edited_is_file = view
             .iter()
             .find(|e| e.name == renaming.name)
@@ -2963,6 +3006,10 @@ impl Explorer {
             })
             .collect();
         if items.is_empty() {
+            return;
+        }
+        if self.search.mode {
+            self.run_op(FileOp::RenameMany { items }, OpFollowUp::default(), cx);
             return;
         }
         // Select the new names where the old ones were (nested tree rows stay in their folder).
@@ -3864,29 +3911,17 @@ impl Explorer {
         }
         // Shelf items may have been moved or deleted.
         self.recheck_shelf(cx);
-        // Keep color tags attached across renames and recheck missing items.
-        if result.is_ok()
-            && let Some(op) = follow.op.as_deref()
-        {
-            match op {
-                FileOp::Rename { path, new_name } => {
-                    if let Some(parent) = path.parent() {
-                        let to = parent.join(new_name);
-                        crate::tags::TagStore::global(cx)
-                            .update(cx, |s, cx| s.rename_path(path, to, cx));
-                    }
+        let renamed = match follow.op.as_deref() {
+            Some(op) => renamed_paths(op, follow.undo.as_ref(), &result),
+            None => renamed_back(follow.renamed_back, &result),
+        };
+        if !renamed.is_empty() {
+            self.rename_search_hits(&renamed);
+            crate::tags::TagStore::global(cx).update(cx, |s, cx| {
+                for (from, to) in &renamed {
+                    s.rename_path(from, to.clone(), cx);
                 }
-                FileOp::RenameMany { items } => {
-                    crate::tags::TagStore::global(cx).update(cx, |s, cx| {
-                        for (path, new_name) in items {
-                            if let Some(parent) = path.parent() {
-                                s.rename_path(path, parent.join(new_name), cx);
-                            }
-                        }
-                    });
-                }
-                _ => {}
-            }
+            });
         }
         if crate::tags::TagStore::global_ref(cx).is_some_and(|s| !s.index().is_empty()) {
             let fs = Arc::clone(&self.services.fs);
@@ -3950,10 +3985,6 @@ impl Explorer {
             cx,
         );
         // Tabs on a renamed folder, in any window, and the favorites go on to its new path.
-        let renamed = match follow.op.as_deref() {
-            Some(op) => renamed_paths(op, follow.undo.as_ref(), &result),
-            None => renamed_back(follow.renamed_back, &result),
-        };
         if !renamed.is_empty() {
             // Later: this pane is one of those that may follow.
             cx.defer(move |cx| crate::workspace::follow_own_renames(&renamed, cx));

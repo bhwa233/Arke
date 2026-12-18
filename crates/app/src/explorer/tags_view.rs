@@ -31,6 +31,7 @@ pub(crate) struct TagView {
     stat: Option<Task<()>>,
     /// Cached live `Entry` metadata keyed by `folder_key(&path)`.
     meta: HashMap<String, Entry>,
+    pub(super) retained: std::collections::HashSet<PathBuf>,
 }
 
 impl TagView {
@@ -43,6 +44,7 @@ impl TagView {
             serial: 0,
             stat: None,
             meta,
+            retained: std::collections::HashSet::new(),
         }
     }
 }
@@ -199,6 +201,7 @@ impl Explorer {
             tv.color = color;
             if force_stat {
                 tv.meta.clear();
+                tv.retained.clear();
             }
             if header_changed {
                 cx.emit(ExplorerEvent::TagViewChanged);
@@ -271,7 +274,13 @@ impl Explorer {
             let meta = self.tag_view.as_ref().map(|tv| &tv.meta);
             items
                 .iter()
-                .filter(|item| matches_query(item, &needle))
+                .filter(|item| {
+                    matches_query(item, &needle)
+                        || self
+                            .tag_view
+                            .as_ref()
+                            .is_some_and(|tv| tv.retained.contains(&item.path))
+                })
                 .map(|item| {
                     let entry = meta
                         .and_then(|m| m.get(&folder_key(&item.path)))
