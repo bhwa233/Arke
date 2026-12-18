@@ -1419,7 +1419,11 @@ impl Workspace {
         div()
             .id(("group-drag", group))
             .on_drag(
-                DraggedTab { ix: active, title },
+                DraggedTab {
+                    ix: active,
+                    title,
+                    root: None,
+                },
                 move |dragged, _, _, cx| {
                     let _ = workspace.update(cx, |this, cx| {
                         this.tab_drag.group = Some(group);

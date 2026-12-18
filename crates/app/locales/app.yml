@@ -1,6 +1,10 @@
 _version: 2
 menu.open_in_other_pane:
   en: Open in other pane
+  vi: "Mở trong ngăn khác"
+  it: "Apri nell’altro riquadro"
+  pl: "Otwórz w drugim panelu"
+  uk: "Відкрити в іншій панелі"
   zh-TW: 在另一個窗格開啟
   zh-CN: 在另一窗格打开
   de: Im anderen Bereich öffnen
@@ -13,6 +17,10 @@ menu.open_in_other_pane:
   th: "เปิดในบานหน้าต่างอื่น"
 menu.open_containing_folder:
   en: Open containing folder
+  vi: "Mở thư mục chứa"
+  it: "Apri cartella contenitore"
+  pl: "Otwórz folder nadrzędny"
+  uk: "Відкрити папку розташування"
   zh-TW: 開啟所在位置
   zh-CN: 打开所在位置
   de: Übergeordneten Ordner öffnen
@@ -25,6 +33,10 @@ menu.open_containing_folder:
   th: "เปิดโฟลเดอร์ที่เก็บไฟล์"
 sidebar.split_right:
   en: Split right
+  vi: "Chia sang phải"
+  it: "Dividi a destra"
+  pl: "Podziel w prawo"
+  uk: "Розділити праворуч"
   zh-TW: 向右分割
   zh-CN: 向右拆分
   de: Nach rechts teilen
@@ -37,6 +49,10 @@ sidebar.split_right:
   th: "แบ่งไปทางขวา"
 groups.title:
   en: Group %{n}
+  vi: "Nhóm %{n}"
+  it: "Gruppo %{n}"
+  pl: "Grupa %{n}"
+  uk: "Група %{n}"
   zh-TW: 第 %{n} 組
   zh-CN: 第 %{n} 组
   de: Gruppe %{n}
@@ -49,6 +65,10 @@ groups.title:
   th: "กลุ่ม %{n}"
 groups.split_left:
   en: Split left
+  vi: "Chia sang trái"
+  it: "Dividi a sinistra"
+  pl: "Podziel w lewo"
+  uk: "Розділити ліворуч"
   zh-TW: 向左分割
   zh-CN: 向左拆分
   de: Nach links teilen
@@ -61,6 +81,10 @@ groups.split_left:
   th: "แบ่งไปทางซ้าย"
 groups.split_up:
   en: Split up
+  vi: "Chia lên trên"
+  it: "Dividi in alto"
+  pl: "Podziel w górę"
+  uk: "Розділити вгорі"
   zh-TW: 向上分割
   zh-CN: 向上拆分
   de: Nach oben teilen
@@ -73,6 +97,10 @@ groups.split_up:
   th: "แบ่งขึ้นด้านบน"
 groups.split_down:
   en: Split down
+  vi: "Chia xuống dưới"
+  it: "Dividi in basso"
+  pl: "Podziel w dół"
+  uk: "Розділити внизу"
   zh-TW: 向下分割
   zh-CN: 向下拆分
   de: Nach unten teilen
@@ -85,6 +113,10 @@ groups.split_down:
   th: "แบ่งลงด้านล่าง"
 groups.move_left:
   en: Move left
+  vi: "Chuyển sang trái"
+  it: "Sposta a sinistra"
+  pl: "Przenieś w lewo"
+  uk: "Перемістити ліворуч"
   zh-TW: 向左移動
   zh-CN: 向左移动
   de: Nach links verschieben
@@ -97,6 +129,10 @@ groups.move_left:
   th: "ย้ายไปทางซ้าย"
 groups.move_right:
   en: Move right
+  vi: "Chuyển sang phải"
+  it: "Sposta a destra"
+  pl: "Przenieś w prawo"
+  uk: "Перемістити праворуч"
   zh-TW: 向右移動
   zh-CN: 向右移动
   de: Nach rechts verschieben
@@ -109,6 +145,10 @@ groups.move_right:
   th: "ย้ายไปทางขวา"
 groups.move_up:
   en: Move up
+  vi: "Chuyển lên trên"
+  it: "Sposta in alto"
+  pl: "Przenieś w górę"
+  uk: "Перемістити вгору"
   zh-TW: 向上移動
   zh-CN: 向上移动
   de: Nach oben verschieben
@@ -121,6 +161,10 @@ groups.move_up:
   th: "ย้ายขึ้น"
 groups.move_down:
   en: Move down
+  vi: "Chuyển xuống dưới"
+  it: "Sposta in basso"
+  pl: "Przenieś w dół"
+  uk: "Перемістити вниз"
   zh-TW: 向下移動
   zh-CN: 向下移动
   de: Nach unten verschieben
@@ -133,6 +177,10 @@ groups.move_down:
   th: "ย้ายลง"
 groups.open_left:
   en: Open in left pane
+  vi: "Mở trong ngăn trái"
+  it: "Apri nel riquadro sinistro"
+  pl: "Otwórz w lewym panelu"
+  uk: "Відкрити в лівій панелі"
   zh-TW: 在左側窗格開啟
   zh-CN: 在左侧窗格打开
   de: Im linken Bereich öffnen
@@ -145,6 +193,10 @@ groups.open_left:
   th: "เปิดในบานหน้าต่างด้านซ้าย"
 groups.open_right:
   en: Open in right pane
+  vi: "Mở trong ngăn phải"
+  it: "Apri nel riquadro destro"
+  pl: "Otwórz w prawym panelu"
+  uk: "Відкрити в правій панелі"
   zh-TW: 在右側窗格開啟
   zh-CN: 在右侧窗格打开
   de: Im rechten Bereich öffnen
@@ -157,6 +209,10 @@ groups.open_right:
   th: "เปิดในบานหน้าต่างด้านขวา"
 groups.open_up:
   en: Open in upper pane
+  vi: "Mở trong ngăn trên"
+  it: "Apri nel riquadro superiore"
+  pl: "Otwórz w górnym panelu"
+  uk: "Відкрити у верхній панелі"
   zh-TW: 在上方窗格開啟
   zh-CN: 在上方窗格打开
   de: Im oberen Bereich öffnen
@@ -169,6 +225,10 @@ groups.open_up:
   th: "เปิดในบานหน้าต่างด้านบน"
 groups.open_down:
   en: Open in lower pane
+  vi: "Mở trong ngăn dưới"
+  it: "Apri nel riquadro inferiore"
+  pl: "Otwórz w dolnym panelu"
+  uk: "Відкрити в нижній панелі"
   zh-TW: 在下方窗格開啟
   zh-CN: 在下方窗格打开
   de: Im unteren Bereich öffnen
@@ -181,6 +241,10 @@ groups.open_down:
   th: "เปิดในบานหน้าต่างด้านล่าง"
 groups.move_pane_window:
   en: Move pane to new window
+  vi: "Chuyển ngăn sang cửa sổ mới"
+  it: "Sposta riquadro in una nuova finestra"
+  pl: "Przenieś panel do nowego okna"
+  uk: "Перемістити панель у нове вікно"
   zh-TW: 將窗格移到新視窗
   zh-CN: 将窗格移到新窗口
   de: Bereich in neues Fenster verschieben
@@ -193,6 +257,10 @@ groups.move_pane_window:
   th: "ย้ายบานหน้าต่างไปยังหน้าต่างใหม่"
 groups.split_move:
   en: Split and move
+  vi: "Chia và di chuyển"
+  it: "Dividi e sposta"
+  pl: "Podziel i przenieś"
+  uk: "Розділити й перемістити"
   zh-TW: 分割與移動
   zh-CN: 拆分与移动
   de: Teilen und verschieben
@@ -205,6 +273,10 @@ groups.split_move:
   th: "แบ่งและย้าย"
 groups.copy_to:
   en: Copy to group…
+  vi: "Sao chép vào nhóm…"
+  it: "Copia nel gruppo…"
+  pl: "Kopiuj do grupy…"
+  uk: "Копіювати до групи…"
   zh-TW: 複製到群組…
   zh-CN: 复制到组…
   de: In Gruppe kopieren…
@@ -217,6 +289,10 @@ groups.copy_to:
   th: "คัดลอกไปยังกลุ่ม…"
 groups.move_to:
   en: Move to group…
+  vi: "Chuyển vào nhóm…"
+  it: "Sposta nel gruppo…"
+  pl: "Przenieś do grupy…"
+  uk: "Перемістити до групи…"
   zh-TW: 移到群組…
   zh-CN: 移到组…
   de: In Gruppe verschieben…
@@ -229,6 +305,10 @@ groups.move_to:
   th: "ย้ายไปยังกลุ่ม…"
 groups.copy_to_path:
   en: "Copy to %{path}"
+  vi: "Sao chép vào %{path}"
+  it: "Copia in %{path}"
+  pl: "Kopiuj do %{path}"
+  uk: "Копіювати до %{path}"
   zh-TW: "複製到 %{path}"
   zh-CN: "复制到 %{path}"
   de: "Nach %{path} kopieren"
@@ -241,6 +321,10 @@ groups.copy_to_path:
   th: "คัดลอกไปยัง %{path}"
 groups.move_to_path:
   en: "Move to %{path}"
+  vi: "Chuyển vào %{path}"
+  it: "Sposta in %{path}"
+  pl: "Przenieś do %{path}"
+  uk: "Перемістити до %{path}"
   zh-TW: "移到 %{path}"
   zh-CN: "移到 %{path}"
   de: "Nach %{path} verschieben"
@@ -253,6 +337,10 @@ groups.move_to_path:
   th: "ย้ายไปยัง %{path}"
 groups.move_window:
   en: Move group to new window
+  vi: "Chuyển nhóm sang cửa sổ mới"
+  it: "Sposta gruppo in una nuova finestra"
+  pl: "Przenieś grupę do nowego okna"
+  uk: "Перемістити групу в нове вікно"
   zh-TW: 將群組移到新視窗
   zh-CN: 将组移到新窗口
   de: Gruppe in neues Fenster verschieben
@@ -265,6 +353,10 @@ groups.move_window:
   th: "ย้ายกลุ่มไปยังหน้าต่างใหม่"
 groups.copy_window:
   en: Copy group to new window
+  vi: "Sao chép nhóm sang cửa sổ mới"
+  it: "Copia gruppo in una nuova finestra"
+  pl: "Kopiuj grupę do nowego okna"
+  uk: "Копіювати групу в нове вікно"
   zh-TW: 將群組複製到新視窗
   zh-CN: 将组复制到新窗口
   de: Gruppe in neues Fenster kopieren
@@ -277,6 +369,10 @@ groups.copy_window:
   th: "คัดลอกกลุ่มไปยังหน้าต่างใหม่"
 groups.balance:
   en: Balance panes
+  vi: "Chia đều các ngăn"
+  it: "Bilancia riquadri"
+  pl: "Wyrównaj panele"
+  uk: "Вирівняти панелі"
   zh-TW: 重新均分版面
   zh-CN: 重新均分布局
   de: Bereiche gleichmäßig anordnen
@@ -289,6 +385,10 @@ groups.balance:
   th: จัดบานหน้าต่างให้เท่ากัน
 groups.ungroup:
   en: Ungroup tabs
+  vi: "Tách nhóm thẻ"
+  it: "Separa schede"
+  pl: "Rozgrupuj karty"
+  uk: "Розгрупувати вкладки"
   zh-TW: 取消分組
   zh-CN: 取消分组
   de: Gruppierung aufheben
@@ -301,6 +401,10 @@ groups.ungroup:
   th: ยกเลิกการจัดกลุ่มแท็บ
 groups.close:
   en: Close group
+  vi: "Đóng nhóm"
+  it: "Chiudi gruppo"
+  pl: "Zamknij grupę"
+  uk: "Закрити групу"
   zh-TW: 關閉群組
   zh-CN: 关闭组
   de: Gruppe schließen
@@ -313,6 +417,10 @@ groups.close:
   th: "ปิดกลุ่ม"
 sidebar.move_tab_to_new_window:
   en: Move tab to new window
+  vi: "Chuyển thẻ sang cửa sổ mới"
+  it: "Sposta scheda in una nuova finestra"
+  pl: "Przenieś kartę do nowego okna"
+  uk: "Перемістити вкладку в нове вікно"
   zh-TW: 將分頁移到新視窗
   zh-CN: 将标签页移到新窗口
   de: Registerkarte in neues Fenster verschieben
@@ -325,6 +433,10 @@ sidebar.move_tab_to_new_window:
   th: "ย้ายแท็บไปยังหน้าต่างใหม่"
 sidebar.copy_tab_to_new_window:
   en: Copy tab to new window
+  vi: "Sao chép thẻ sang cửa sổ mới"
+  it: "Copia scheda in una nuova finestra"
+  pl: "Kopiuj kartę do nowego okna"
+  uk: "Копіювати вкладку в нове вікно"
   zh-TW: 將分頁複製到新視窗
   zh-CN: 将标签页复制到新窗口
   de: Registerkarte in neues Fenster kopieren
@@ -337,6 +449,10 @@ sidebar.copy_tab_to_new_window:
   th: "คัดลอกแท็บไปยังหน้าต่างใหม่"
 workspaces.new:
   en: New workspace…
+  vi: "Không gian làm việc mới…"
+  it: "Nuova area di lavoro…"
+  pl: "Nowy obszar roboczy…"
+  uk: "Новий робочий простір…"
   zh-TW: 新增工作區…
   zh-CN: 新建工作区…
   de: Neuer Arbeitsbereich…
@@ -349,6 +465,10 @@ workspaces.new:
   th: "พื้นที่ทำงานใหม่…"
 access.open_beside:
   en: "I"
+  vi: "I"
+  it: "I"
+  pl: "I"
+  uk: "I"
   zh-TW: "I"
   zh-CN: "I"
   de: "X"
@@ -361,6 +481,10 @@ access.open_beside:
   th: "I"
 access.split_right:
   en: "S"
+  vi: "S"
+  it: "S"
+  pl: "S"
+  uk: "S"
   zh-TW: "S"
   zh-CN: "S"
   de: "I"
@@ -373,6 +497,10 @@ access.split_right:
   th: "S"
 access.split_move:
   en: "J"
+  vi: "J"
+  it: "J"
+  pl: "J"
+  uk: "J"
   zh-TW: "Q"
   zh-CN: "Q"
   de: "J"
@@ -385,6 +513,10 @@ access.split_move:
   th: "J"
 access.move_tab_window:
   en: "K"
+  vi: "K"
+  it: "K"
+  pl: "K"
+  uk: "K"
   zh-TW: "K"
   zh-CN: "K"
   de: "W"
@@ -397,6 +529,10 @@ access.move_tab_window:
   th: "K"
 access.copy_tab_window:
   en: "N"
+  vi: "N"
+  it: "N"
+  pl: "N"
+  uk: "N"
   zh-TW: "N"
   zh-CN: "N"
   de: "K"
@@ -409,6 +545,10 @@ access.copy_tab_window:
   th: "N"
 access.close_group:
   en: "G"
+  vi: "G"
+  it: "G"
+  pl: "G"
+  uk: "G"
   zh-TW: "G"
   zh-CN: "G"
   de: "Q"
@@ -421,6 +561,10 @@ access.close_group:
   th: "G"
 tag.title:
   en: "Tags"
+  vi: "Nhãn"
+  it: "Etichette"
+  pl: "Tagi"
+  uk: "Мітки"
   zh-TW: "標籤"
   zh-CN: "标签"
   de: "Tags"
@@ -433,6 +577,10 @@ tag.title:
   th: "แท็ก"
 tag.all_tags:
   en: "All tags"
+  vi: "Tất cả nhãn"
+  it: "Tutte le etichette"
+  pl: "Wszystkie tagi"
+  uk: "Усі мітки"
   zh-TW: "所有標籤"
   zh-CN: "所有标签"
   de: "Alle Tags"
@@ -445,6 +593,10 @@ tag.all_tags:
   th: "แท็กทั้งหมด"
 tag.red:
   en: "Red"
+  vi: "Đỏ"
+  it: "Rosso"
+  pl: "Czerwony"
+  uk: "Червоний"
   zh-TW: "紅色"
   zh-CN: "红色"
   de: "Rot"
@@ -457,6 +609,10 @@ tag.red:
   th: "แดง"
 tag.orange:
   en: "Orange"
+  vi: "Cam"
+  it: "Arancione"
+  pl: "Pomarańczowy"
+  uk: "Помаранчевий"
   zh-TW: "橘色"
   zh-CN: "橙色"
   de: "Orange"
@@ -469,6 +625,10 @@ tag.orange:
   th: "ส้ม"
 tag.yellow:
   en: "Yellow"
+  vi: "Vàng"
+  it: "Giallo"
+  pl: "Żółty"
+  uk: "Жовтий"
   zh-TW: "黃色"
   zh-CN: "黄色"
   de: "Gelb"
@@ -481,6 +641,10 @@ tag.yellow:
   th: "เหลือง"
 tag.green:
   en: "Green"
+  vi: "Xanh lá"
+  it: "Verde"
+  pl: "Zielony"
+  uk: "Зелений"
   zh-TW: "綠色"
   zh-CN: "绿色"
   de: "Grün"
@@ -493,6 +657,10 @@ tag.green:
   th: "เขียว"
 tag.blue:
   en: "Blue"
+  vi: "Xanh dương"
+  it: "Blu"
+  pl: "Niebieski"
+  uk: "Синій"
   zh-TW: "藍色"
   zh-CN: "蓝色"
   de: "Blau"
@@ -505,6 +673,10 @@ tag.blue:
   th: "น้ำเงิน"
 tag.purple:
   en: "Purple"
+  vi: "Tím"
+  it: "Viola"
+  pl: "Fioletowy"
+  uk: "Фіолетовий"
   zh-TW: "紫色"
   zh-CN: "紫色"
   de: "Violett"
@@ -517,6 +689,10 @@ tag.purple:
   th: "ม่วง"
 tag.gray:
   en: "Gray"
+  vi: "Xám"
+  it: "Grigio"
+  pl: "Szary"
+  uk: "Сірий"
   zh-TW: "灰色"
   zh-CN: "灰色"
   de: "Grau"
@@ -529,6 +705,10 @@ tag.gray:
   th: "เทา"
 tag.clear_all:
   en: "Remove all tags"
+  vi: "Xóa tất cả nhãn"
+  it: "Rimuovi tutte le etichette"
+  pl: "Usuń wszystkie tagi"
+  uk: "Вилучити всі мітки"
   zh-TW: "清除所有標籤"
   zh-CN: "清除所有标签"
   de: "Alle Tags entfernen"
@@ -541,6 +721,10 @@ tag.clear_all:
   th: "เอาแท็กทั้งหมดออก"
 tag.clear_color:
   en: "Remove all \"%{color}\" tags"
+  vi: "Xóa mọi nhãn “%{color}”"
+  it: "Rimuovi tutte le etichette “%{color}”"
+  pl: "Usuń wszystkie tagi „%{color}”"
+  uk: "Вилучити всі мітки «%{color}»"
   zh-TW: "清除所有「%{color}」標籤"
   zh-CN: "清除所有“%{color}”标签"
   de: "Alle „%{color}“-Tags entfernen"
@@ -553,6 +737,10 @@ tag.clear_color:
   th: "เอาแท็ก \"%{color}\" ทั้งหมดออก"
 tag.remove_color:
   en: "Remove \"%{color}\" tag"
+  vi: "Xóa nhãn “%{color}”"
+  it: "Rimuovi etichetta “%{color}”"
+  pl: "Usuń tag „%{color}”"
+  uk: "Вилучити мітку «%{color}»"
   zh-TW: "移除「%{color}」標籤"
   zh-CN: "移除“%{color}”标签"
   de: "Tag „%{color}“ entfernen"
@@ -565,6 +753,10 @@ tag.remove_color:
   th: "เอาแท็ก \"%{color}\" ออก"
 tag.empty:
   en: "No tagged items yet"
+  vi: "Chưa có mục nào được gắn nhãn"
+  it: "Nessun elemento etichettato"
+  pl: "Brak oznaczonych elementów"
+  uk: "Ще немає позначених елементів"
   zh-TW: "尚未標記任何項目"
   zh-CN: "暂无已标记项目"
   de: "Noch keine markierten Elemente"
@@ -577,6 +769,10 @@ tag.empty:
   th: "ยังไม่มีรายการที่ติดแท็ก"
 tag.empty_color:
   en: "No items tagged \"%{color}\""
+  vi: "Không có mục mang nhãn “%{color}”"
+  it: "Nessun elemento con etichetta “%{color}”"
+  pl: "Brak elementów z tagiem „%{color}”"
+  uk: "Немає елементів із міткою «%{color}»"
   zh-TW: "沒有標記為「%{color}」的項目"
   zh-CN: "没有标记为“%{color}”的项目"
   de: "Keine Elemente mit „%{color}“ markiert"
@@ -589,6 +785,10 @@ tag.empty_color:
   th: "ไม่มีรายการที่ติดแท็ก \"%{color}\""
 tag.empty_hint:
   en: "Right-click any file or folder and pick a color dot to tag it."
+  vi: "Nhấp chuột phải vào tệp hoặc thư mục và chọn chấm màu để gắn nhãn."
+  it: "Fai clic destro su un file o una cartella e scegli un punto colorato per assegnare un’etichetta."
+  pl: "Kliknij plik lub folder prawym przyciskiem i wybierz kolorową kropkę, aby dodać tag."
+  uk: "Клацніть файл або папку правою кнопкою й виберіть кольорову крапку, щоб додати мітку."
   zh-TW: "在任何檔案或資料夾上按右鍵，點選色點即可加上標籤。"
   zh-CN: "右键任意文件或文件夹，点击色点即可快速打上标签。"
   de: "Klicken Sie mit der rechten Maustaste auf eine Datei oder einen Ordner und wählen Sie einen Farbpunkt."
@@ -601,6 +801,10 @@ tag.empty_hint:
   th: "คลิกขวาที่ไฟล์หรือโฟลเดอร์แล้วเลือกจุดสีเพื่อติดแท็ก"
 tag.no_matches:
   en: "No matching tagged items"
+  vi: "Không có mục gắn nhãn phù hợp"
+  it: "Nessun elemento etichettato corrispondente"
+  pl: "Brak pasujących oznaczonych elementów"
+  uk: "Немає відповідних позначених елементів"
   zh-TW: "找不到符合條件的標籤項目"
   zh-CN: "没有匹配的标签项目"
   de: "Keine passenden markierten Elemente"
@@ -613,6 +817,10 @@ tag.no_matches:
   th: "ไม่พบรายการที่ติดแท็กที่ตรงกัน"
 tag.search_placeholder:
   en: "Filter tagged items"
+  vi: "Lọc mục có nhãn"
+  it: "Filtra elementi etichettati"
+  pl: "Filtruj oznaczone elementy"
+  uk: "Фільтрувати позначені елементи"
   zh-TW: "篩選標籤項目"
   zh-CN: "筛选标签项目"
   de: "Markierte Elemente filtern"
@@ -625,6 +833,10 @@ tag.search_placeholder:
   th: "กรองรายการที่ติดแท็ก"
 tag.cyan:
   en: "Cyan"
+  vi: "Xanh lơ"
+  it: "Ciano"
+  pl: "Cyjan"
+  uk: "Блакитний"
   zh-TW: "青色"
   zh-CN: "青色"
   de: "Türkis"
@@ -637,6 +849,10 @@ tag.cyan:
   th: "ฟ้าอมเขียว"
 tag.add_new:
   en: "Add new tag"
+  vi: "Thêm nhãn mới"
+  it: "Aggiungi etichetta"
+  pl: "Dodaj nowy tag"
+  uk: "Додати нову мітку"
   zh-TW: "新增標籤"
   zh-CN: "添加新标签"
   de: "Neuen Tag hinzufügen"
@@ -649,6 +865,10 @@ tag.add_new:
   th: "เพิ่มแท็กใหม่"
 tag.search_or_create:
   en: "Search or create a tag"
+  vi: "Tìm hoặc tạo nhãn"
+  it: "Cerca o crea un’etichetta"
+  pl: "Wyszukaj lub utwórz tag"
+  uk: "Знайти або створити мітку"
   zh-TW: "搜尋或建立標籤"
   zh-CN: "搜索或创建标签"
   de: "Tag suchen oder erstellen"
@@ -661,6 +881,10 @@ tag.search_or_create:
   th: "ค้นหาหรือสร้างแท็ก"
 tag.create_named:
   en: "Create new tag \"%{name}\""
+  vi: "Tạo nhãn “%{name}”"
+  it: "Crea etichetta “%{name}”"
+  pl: "Utwórz tag „%{name}”"
+  uk: "Створити мітку «%{name}»"
   zh-TW: "建立新標籤「%{name}」"
   zh-CN: "创建新标签“%{name}”"
   de: "Neuen Tag „%{name}“ erstellen"
@@ -673,6 +897,10 @@ tag.create_named:
   th: "สร้างแท็กใหม่ \"%{name}\""
 tag.recolor:
   en: "Change color"
+  vi: "Đổi màu"
+  it: "Cambia colore"
+  pl: "Zmień kolor"
+  uk: "Змінити колір"
   zh-TW: "修改顏色"
   zh-CN: "修改颜色"
   de: "Farbe ändern"
@@ -685,6 +913,10 @@ tag.recolor:
   th: "เปลี่ยนสี"
 tag.confirm_delete:
   en: "Delete the tag “%{name}” from %{count} items? The files and folders will be kept."
+  vi: "Xóa nhãn “%{name}” khỏi %{count} mục? Tệp và thư mục sẽ được giữ lại."
+  it: "Rimuovere l’etichetta “%{name}” da %{count} elementi? I file e le cartelle verranno conservati."
+  pl: "Usunąć tag „%{name}” z %{count} elementów? Pliki i foldery zostaną zachowane."
+  uk: "Вилучити мітку «%{name}» з елементів (%{count})? Файли й папки залишаться."
   zh-TW: "刪除標籤「%{name}」並移除 %{count} 個項目的標記？檔案和資料夾會保留。"
   zh-CN: "删除标签“%{name}”并移除 %{count} 个项目的标记？文件和文件夹会保留。"
   de: "Tag „%{name}“ von %{count} Elementen löschen? Dateien und Ordner bleiben erhalten."
@@ -697,6 +929,10 @@ tag.confirm_delete:
   th: "ลบแท็ก “%{name}” จาก %{count} รายการหรือไม่ ไฟล์และโฟลเดอร์จะยังอยู่"
 tag.delete_tag:
   en: "Delete tag"
+  vi: "Xóa nhãn"
+  it: "Elimina etichetta"
+  pl: "Usuń tag"
+  uk: "Видалити мітку"
   zh-TW: "刪除標籤"
   zh-CN: "删除标签"
   de: "Tag löschen"

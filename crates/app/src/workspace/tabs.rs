@@ -117,7 +117,8 @@ impl Workspace {
         }
     }
 
-    /// "Open file location in new tab" on search results in tab `opener` (#487, #695): each of
+    /// Several selected folders opened in tabs from tab `opener` (no names to select then), or
+    /// "Open file location in new tab" on search results there (#487, #695): each of
     /// `folders` opens in a tab after the opener (in the order given, a folder some tab already
     /// shows comes forward instead, as with any new tab), with its names selected. The first
     /// folder's tab ends up in front. The folder the results were searched in (`source` shows it
@@ -196,6 +197,40 @@ impl Workspace {
     pub(super) fn one_tab_per_folder(cx: &App) -> bool {
         cx.try_global::<crate::settings::GlobalSettings>()
             .is_some_and(|g| g.0.read(cx).settings.one_tab_per_folder)
+    }
+
+    fn double_click_closes_tab(cx: &App) -> bool {
+        cx.try_global::<crate::settings::GlobalSettings>()
+            .is_some_and(|g| g.0.read(cx).settings.double_click_closes_tab)
+    }
+
+    /// A click on tab `ix` (on side `pane` of a split tab): it comes to the front. The second
+    /// click of a double click closes it instead with "Double-click closes a tab" on (#471),
+    /// when both clicks were on this tab, the first not on its close button, and it isn't pinned.
+    pub(super) fn tab_clicked(
+        &mut self,
+        ix: usize,
+        pane: Option<usize>,
+        clicks: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(tab) = self.tabs.get(ix) else {
+            return;
+        };
+        let (id, pinned) = (tab.id, tab.pinned);
+        let first = self.tab_drag.clicked.take();
+        if clicks == 1 {
+            self.tab_drag.clicked = Some(id);
+        }
+        if clicks == 2 && first == Some(id) && !pinned && Self::double_click_closes_tab(cx) {
+            self.close_tab_with_mouse(ix, window, cx);
+            return;
+        }
+        match pane {
+            Some(pane) => self.activate_pane(ix, pane, window, cx),
+            None => self.activate(ix, window, cx),
+        }
     }
 
     /// The tab (and side of it) showing `path`, with no page over it.
@@ -362,26 +397,28 @@ impl Workspace {
 
     /// Records a tab about to close, for Ctrl+Shift+T.
     pub(super) fn remember_closed(&mut self, ix: usize, cx: &App) {
-        let Some(tab) = self.tabs.get(ix) else {
-            return;
-        };
+        if let Some(closed) = self.closed_tab(ix, cx) {
+            self.push_closed(closed);
+        }
+    }
+
+    /// Tab `ix` as Ctrl+Shift+T reopens it.
+    fn closed_tab(&self, ix: usize, cx: &App) -> Option<ClosedTab> {
+        let tab = self.tabs.get(ix)?;
         let paths: Vec<PathBuf> = tab
             .panes
             .iter()
             .filter_map(|p| p.view.read(cx).display_path().map(Path::to_path_buf))
             .collect();
         if paths.is_empty() {
-            return;
+            return None;
         }
         let page = match self.tab_page(ix) {
             Some(crate::settings::SessionPage::Settings) => Some(ClosedPage::Settings),
             Some(crate::settings::SessionPage::Recycle) => Some(ClosedPage::Recycle),
             None => self.tab_has_home(ix).then_some(ClosedPage::Home),
         };
-        if self.closed.len() >= CLOSED_TABS_MAX {
-            self.closed.remove(0);
-        }
-        self.closed.push(ClosedTab {
+        Some(ClosedTab {
             group: tab.group,
             page,
             active_pane: tab.active_pane.min(paths.len() - 1),
@@ -391,19 +428,30 @@ impl Workspace {
             synced: tab.synced,
             paths,
             at: ix,
-        });
+        })
     }
 
-    /// Reopens the most recently closed tab at its old index, with both panes if it was split.
+    fn push_closed(&mut self, closed: ClosedTab) {
+        if self.closed.len() >= CLOSED_TABS_MAX {
+            self.closed.remove(0);
+        }
+        self.closed.push(closed);
+    }
+
+    /// Ctrl+Shift+T reopens the most recently closed tab.
     pub(super) fn reopen_closed_tab(
         &mut self,
         _: &ReopenClosedTab,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(closed) = self.closed.pop() else {
-            return;
-        };
+        if let Some(closed) = self.closed.pop() {
+            self.reopen(closed, window, cx);
+        }
+    }
+
+    /// Reopens `closed` at its old index, with both panes if it was split, and shows it.
+    fn reopen(&mut self, closed: ClosedTab, window: &mut Window, cx: &mut Context<Self>) {
         // Settings and the Recycle Bin exist once: when one is open in another tab, that tab
         // comes forward instead of a second copy.
         let existing = match closed.page {
@@ -635,6 +683,9 @@ impl Workspace {
         tab.hold_all();
         // The name goes with the pin.
         tab.name = None;
+        if let Some(merged) = &mut tab.merged {
+            merged.repinned();
+        }
         // The flag is already flipped: the count now includes (or leaves out) this tab.
         let pinned = self.tabs.iter().filter(|t| t.pinned).count();
         let to = if self.tabs[ix].pinned {
@@ -683,7 +734,8 @@ impl Workspace {
     }
 
     /// Ctrl+N: opens another window on this tab's folder. On a page (Home, Settings...) there is
-    /// no folder to show, so the new window starts where any new window does.
+    /// no folder to show, and none on a server or in an archive (the menu offers no new window
+    /// for one there), so the new window starts where any new window does.
     pub(super) fn new_window(&mut self, _: &NewWindow, _: &mut Window, cx: &mut Context<Self>) {
         crate::instance::open_new_window(self.new_window_folder(cx));
     }
@@ -695,6 +747,7 @@ impl Workspace {
         self.active_view()
             .read(cx)
             .display_path()
+            .filter(|path| !arke_core::site::off_disk(path))
             .map(Path::to_path_buf)
     }
 
@@ -754,11 +807,8 @@ impl Workspace {
             .display_path()
             .map(Path::to_path_buf)
         {
-            if self.closed.len() >= CLOSED_TABS_MAX {
-                self.closed.remove(0);
-            }
             // Reopens next to the tab, on the side it was on.
-            self.closed.push(ClosedTab {
+            self.push_closed(ClosedTab {
                 group: tab.group,
                 paths: vec![path],
                 at: tab_ix + side,
@@ -775,6 +825,7 @@ impl Workspace {
         let closed = tab.panes.remove(side);
         tab.active_pane = 0;
         tab.synced = false;
+        tab.merged = None;
         if tab.compare.take().is_some() {
             for pane in [&tab.panes[0], &closed] {
                 pane.view.update(cx, |e, cx| e.set_compare(None, cx));
@@ -843,14 +894,21 @@ impl Workspace {
     /// open can go elsewhere in place, see
     /// [`Explorer::keeps_folder`](crate::explorer::Explorer::keeps_folder)).
     pub(super) fn active_pinned_elsewhere(&self, path: &Path, cx: &App) -> bool {
+        self.active_keeps_folder(cx)
+            && self
+                .active_view()
+                .read(cx)
+                .display_path()
+                .is_none_or(|here| !crate::explorer::same_folder(here, path))
+    }
+
+    /// The active side of the active tab keeps its folder (a pinned tab): any other place,
+    /// Home too (#1558), opens in a new tab.
+    pub(super) fn active_keeps_folder(&self, cx: &App) -> bool {
         let view = self.active_view().read(cx);
         let released = view.locked && !view.keeps_folder();
         let tab = &self.tabs[self.active];
-        tab.keeps(tab.active_pane)
-            && !released
-            && view
-                .display_path()
-                .is_none_or(|here| !crate::explorer::same_folder(here, path))
+        tab.keeps(tab.active_pane) && !released
     }
 
     /// Middle click on a folder in the sidebar: a new tab in the background, in front with Ctrl

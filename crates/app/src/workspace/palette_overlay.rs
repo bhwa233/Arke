@@ -3,6 +3,7 @@
 
 use std::sync::Arc;
 
+use arke_core::path::shown_text;
 use gpui::{App, Context, Entity, Window, prelude::*};
 
 use super::{NewTab, OpenCommandPalette, OpenPalette, Workspace, sidebar};
@@ -81,19 +82,14 @@ impl Workspace {
                 continue;
             }
             if let Some(path) = tab.view().read(cx).display_path() {
-                push(
-                    path.display().to_string(),
-                    None,
-                    Target::Tab(ix),
-                    Source::Tab,
-                );
+                push(shown_text(path), None, Target::Tab(ix), Source::Tab);
             }
         }
         // The current folder is already the first entry ("New tab here"); do not list it again.
         let recent = SettingsStore::global(cx).read(cx).settings.recent.clone();
         for path in recent.iter().filter(|p| **p != current) {
             push(
-                path.display().to_string(),
+                shown_text(path),
                 None,
                 Target::Path(path.clone()),
                 Source::Recent,
@@ -179,6 +175,10 @@ impl Workspace {
                 return;
             }
             Target::Path(path) => path.clone(),
+            Target::WebPage(url) => {
+                super::update_page::open_url(url, cx);
+                return;
+            }
             Target::Workspace(name) => {
                 self.open_saved_workspace(name, cx);
                 return;

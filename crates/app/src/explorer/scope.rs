@@ -406,7 +406,7 @@ impl Explorer {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let dir = arke_core::remote::canonical(dir);
+        let dir = arke_core::site::canonical(dir);
         let here = self.current_path() == Some(dir.as_path());
         self.search.within = (!here).then_some(dir);
         // Walk again from the new root.
@@ -436,10 +436,7 @@ impl Explorer {
                 if let Some(name) = crate::place_names::shown_name(&self.display.place_names, dir) {
                     return name;
                 }
-                dir.file_name().map_or_else(
-                    || dir.display().to_string(),
-                    |n| n.to_string_lossy().into_owned(),
-                )
+                arke_core::path::shown_name(dir)
             },
             |rel| rel.display().to_string(),
         ))
@@ -928,7 +925,7 @@ impl Explorer {
                     .text_color(theme::text_subtle())
                     .child(t!("search.index_enable_tip").to_string()),
             )
-            .child(
+            .child(Self::own_press(
                 crate::components::Button::new(
                     "scope-enable-index",
                     t!("scope.enable").into_owned(),
@@ -941,7 +938,8 @@ impl Explorer {
                     GlobalSearch::enable(cx);
                     this.run_global(cx);
                 })),
-            )
+                cx,
+            ))
             .into_any_element()
     }
 
@@ -979,7 +977,7 @@ impl Explorer {
         let mut row = div().mt(theme::s_8()).flex().gap(theme::s_8());
         for (target, id, label) in targets {
             let target = *target;
-            row = row.child(
+            row = row.child(Self::own_press(
                 crate::components::Button::new(*id, label.to_string())
                     .icon(target.icon())
                     .size(crate::components::ButtonSize::Regular)
@@ -988,7 +986,8 @@ impl Explorer {
                         this.set_scope(target, cx);
                         this.keep_filter_focus(window, cx);
                     })),
-            );
+                cx,
+            ));
         }
         Some(row.into_any_element())
     }
@@ -1043,18 +1042,13 @@ impl Explorer {
 
     /// The name of the folder this pane shows (a drive's full path).
     pub(super) fn folder_label(&self) -> Option<String> {
-        self.display_path().map(|p| {
-            p.file_name().map_or_else(
-                || p.display().to_string(),
-                |n| n.to_string_lossy().into_owned(),
-            )
-        })
+        self.display_path().map(crate::place_names::folder_name)
     }
 
     /// The search box's placeholder for the scope in use, always starting with the same verb:
     /// "Search <folder> (Ctrl+F)", "Search subfolders of <folder>", "Search this PC". `short`
     /// drops the folder's name, for a box too narrow for it.
-    pub(crate) fn filter_placeholder(&self, locale: &str, short: bool) -> String {
+    pub(crate) fn filter_placeholder(&self, locale: &str, short: bool, cx: &App) -> String {
         if self.in_tag_view() {
             return t!("tag.search_placeholder", locale = locale).into_owned();
         }
@@ -1066,9 +1060,22 @@ impl Explorer {
             self.folder_label()
         };
         match (self.scope(), name) {
-            (Scope::Here, None) => t!("filter.placeholder", locale = locale),
+            // Ctrl+F, or what the user gave "Find in this folder" instead.
+            (Scope::Here, None) => {
+                return crate::commands::with_key_in(
+                    t!("filter.placeholder", locale = locale),
+                    "focus_filter",
+                    locale,
+                    cx,
+                );
+            }
             (Scope::Here, Some(folder)) => {
-                t!("filter.placeholder_in", folder = folder, locale = locale)
+                return crate::commands::with_key_in(
+                    t!("filter.placeholder_in", folder = folder, locale = locale),
+                    "focus_filter",
+                    locale,
+                    cx,
+                );
             }
             (Scope::Subfolders, None) => t!("filter.search_placeholder", locale = locale),
             (Scope::Subfolders, Some(name)) => {
@@ -1379,8 +1386,9 @@ impl crate::page_filter::FilterPage for Explorer {
         (self.scope().icon(), self.scope_chip_label().into())
     }
 
-    fn search_placeholder(&self) -> SharedString {
-        self.filter_placeholder(&rust_i18n::locale(), false).into()
+    fn search_placeholder(&self, cx: &App) -> SharedString {
+        self.filter_placeholder(&rust_i18n::locale(), false, cx)
+            .into()
     }
 
     fn search_box(&self) -> Option<gpui::Entity<crate::page_filter::SearchBox>> {
